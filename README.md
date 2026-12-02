@@ -49,7 +49,7 @@
 
 ## 技术栈
 
-- **前端（`frontend/`，端口 `5173`）**：React 19 + Vite 6 + TypeScript（Strict）+ Tailwind CSS v3 + React Router v7 + Lucide Icons
+- **前端（`frontend/`，默认端口 `3000`，支持 `VITE_PORT` 覆盖）**：React 19 + Vite 6 + TypeScript（Strict）+ Tailwind CSS v3 + React Router v7 + Lucide Icons
 - **后端（`backend/`，端口 `8000`）**：Python 3.11+ + FastAPI + SQLAlchemy 2.0 + SQLite + `uv` 依赖管理 + `httpx` + Pytest + Ruff
 - **AI 抽象层**：`backend/app/core/llm.py` 统一封装 `MockLLMClient`（默认零成本运行）与 `OpenAICompatibleLLMClient`（兼容 OpenAI / DeepSeek / 通义千问 / 豆包等，失败自动降级）
 
@@ -86,7 +86,7 @@ ContentForge/
 │   └── tests/                      # 后端 API 契约与端到端闭环测试
 └── frontend/                       # React + Vite + TS 前端
     ├── package.json
-    ├── vite.config.ts              # 端口 5173，代理 /api -> http://localhost:8000
+    ├── vite.config.ts              # 默认端口 3000（支持 VITE_PORT 覆盖），代理 /api -> http://localhost:8000
     └── src/
         ├── App.tsx                 # 路由配置（/ -> /topics）
         ├── shared/                 # 【共享底座】types.ts / api.ts / mockData.ts / components / layout
@@ -146,7 +146,7 @@ uv run ruff check .
 uv run pytest
 ```
 
-### 3. 启动前端（`npm` · 端口 `5173`）
+### 3. 启动前端（`npm` · 默认端口 `3000`）
 
 新开一个终端窗口：
 
@@ -156,7 +156,9 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `http://localhost:5173`（自动进入默认首屏 `/topics` 今日可写清单）。
+浏览器访问 `http://localhost:3000`（自动进入默认首屏 `/topics` 今日可写清单）。
+
+> **端口说明**：为避开 Windows Hyper-V/WSL 偶发保留 `5173` 端口导致的 `EACCES` 冲突，前端默认监听 `3000` 端口；如需改回 `5173`（或自定义端口），启动前设置环境变量 `VITE_PORT=5173` 即可（如 `VITE_PORT=5173 npm run dev` 或 PowerShell `$env:VITE_PORT=5173; npm run dev`），后端默认 CORS 已同时放行 `3000` 与 `5173`。
 
 - 类型检查与生产构建：
 

@@ -54,14 +54,16 @@ function buildFallbackStudioContext(params: {
   if (params.topicId != null) {
     topic = MOCK_TOPICS.find((t) => t.id === params.topicId) ?? null;
   } else if (article?.topic_id != null) {
-    topic = MOCK_TOPICS.find((t) => t.id === article.topic_id) ?? null;
+    const articleTopicId = article.topic_id;
+    topic = MOCK_TOPICS.find((t) => t.id === articleTopicId) ?? null;
   } else {
     topic =
       MOCK_TOPICS.find((t) => t.status !== 'ignored') ?? MOCK_TOPICS[0] ?? null;
   }
 
   if (!article && topic) {
-    article = MOCK_ARTICLES.find((a) => a.topic_id === topic.id) ?? null;
+    const resolvedTopicId = topic.id;
+    article = MOCK_ARTICLES.find((a) => a.topic_id === resolvedTopicId) ?? null;
   }
 
   const linkedMaterials: Material[] = topic?.materials ?? [];

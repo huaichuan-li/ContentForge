@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gpt-4o-mini"
     AUTO_SEED: bool = True
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
