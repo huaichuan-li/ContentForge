@@ -1,0 +1,68 @@
+"""FastAPI router for Module 4: Studio (成稿工作台)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.responses import ok
+from app.modules.studio import service
+from app.modules.studio.schemas import (
+    StudioArticleSaveRequest,
+    StudioGenerateRequest,
+    StudioRegenerateRequest,
+)
+
+router = APIRouter()
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/context")
+def get_studio_context(
+    db: DbSession,
+    topic_id: Annotated[int | None, Query()] = None,
+    article_id: Annotated[int | None, Query()] = None,
+) -> dict[str, Any]:
+    """Load active templates, resolved topic, reference materials, and optional article."""
+    return ok(service.get_studio_context(db, topic_id=topic_id, article_id=article_id))
+
+
+@router.post("/generate")
+async def generate_draft(
+    payload: StudioGenerateRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Generate a traceable first draft using an active template and selected materials."""
+    return ok(await service.generate_article_draft(db, payload))
+
+
+@router.post("/articles/{article_id}/regenerate")
+async def regenerate_draft(
+    article_id: int,
+    payload: StudioRegenerateRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Micro-loop regeneration: switch template or refine viewpoint/instruction."""
+    return ok(await service.regenerate_article_draft(db, article_id, payload))
+
+
+@router.put("/articles/{article_id}")
+def save_article(
+    article_id: int,
+    payload: StudioArticleSaveRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Save editor revisions and article status transitions."""
+    return ok(service.save_article_edits(db, article_id, payload))
+
+
+@router.post("/articles/{article_id}/export-wechat")
+def export_wechat(
+    article_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Export article Markdown as WeChat Official Account inline-styled HTML and plain text."""
+    return ok(service.export_article_wechat(db, article_id))

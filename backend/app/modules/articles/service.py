@@ -1,0 +1,199 @@
+"""Business logic for Module 5: Articles (稿件进度、发布回填与轻量周度复盘)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.models import Article, Template, TopicBriefing, utcnow
+from app.core.responses import ArticleStatus, SelfRating
+from app.modules.articles.schemas import ArticlePublishRequest
+
+WEEKLY_TARGET = 5
+
+
+def _enrich_articles(db: Session, articles: list[Article]) -> list[dict[str, Any]]:
+    if not articles:
+        return []
+
+    topic_ids = {a.topic_id for a in articles if a.topic_id is not None}
+    template_ids = {a.template_id for a in articles if a.template_id is not None}
+
+    topic_title_map: dict[int, str] = {}
+    if topic_ids:
+        topics = db.scalars(select(TopicBriefing).where(TopicBriefing.id.in_(topic_ids))).all()
+        topic_title_map = {t.id: t.title for t in topics}
+
+    template_map: dict[int, Template] = {}
+    if template_ids:
+        templates = db.scalars(select(Template).where(Template.id.in_(template_ids))).all()
+        template_map = {tpl.id: tpl for tpl in templates}
+
+    enriched: list[dict[str, Any]] = []
+    for article in articles:
+        tpl = template_map.get(article.template_id) if article.template_id else None
+        enriched.append(
+            {
+                "id": article.id,
+                "topic_id": article.topic_id,
+                "template_id": article.template_id,
+                "topic_title": topic_title_map.get(article.topic_id) if article.topic_id else None,
+                "template_name": tpl.name if tpl else None,
+                "template_category": tpl.category if tpl else None,
+                "title": article.title,
+                "title_options": list(article.title_options or []),
+                "outline": list(article.outline or []),
+                "content_markdown": article.content_markdown,
+                "citations": list(article.citations or []),
+                "personal_viewpoint": article.personal_viewpoint,
+                "status": article.status,
+                "publish_url": article.publish_url,
+                "self_rating": article.self_rating,
+                "review_note": article.review_note,
+                "generation_count": article.generation_count,
+                "created_at": article.created_at.isoformat() if article.created_at else None,
+                "updated_at": article.updated_at.isoformat() if article.updated_at else None,
+            }
+        )
+    return enriched
+
+
+def list_articles(
+    db: Session,
+    status: str | None = None,
+    template_id: int | None = None,
+) -> dict[str, Any]:
+    stmt = select(Article)
+    if status and status.strip() and status.strip().lower() != "all":
+        status_val = status.strip()
+        if status_val not in {s.value for s in ArticleStatus}:
+            raise HTTPException(status_code=400, detail=f"无效的稿件状态: {status_val}")
+        stmt = stmt.where(Article.status == status_val)
+
+    if template_id is not None:
+        stmt = stmt.where(Article.template_id == template_id)
+
+    stmt = stmt.order_by(Article.updated_at.desc(), Article.id.desc())
+    rows = list(db.scalars(stmt).all())
+    items = _enrich_articles(db, rows)
+
+    published_count = (
+        db.scalar(
+            select(func.count(Article.id)).where(Article.status == ArticleStatus.PUBLISHED.value)
+        )
+        or 0
+    )
+
+    return {
+        "items": items,
+        "meta": {
+            "total": len(items),
+            "published_count": int(published_count),
+            "weekly_target": WEEKLY_TARGET,
+        },
+    }
+
+
+def get_article(db: Session, article_id: int) -> dict[str, Any]:
+    article = db.get(Article, article_id)
+    if article is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    return _enrich_articles(db, [article])[0]
+
+
+def get_weekly_review(db: Session) -> list[dict[str, Any]]:
+    """Lightweight weekly review grouped by template (strictly no heavy analytics dashboard)."""
+    published_rows = list(
+        db.scalars(
+            select(Article)
+            .where(Article.status == ArticleStatus.PUBLISHED.value)
+            .order_by(Article.updated_at.desc(), Article.id.desc())
+        ).all()
+    )
+    enriched_published = _enrich_articles(db, published_rows)
+
+    template_ids = {
+        art["template_id"] for art in enriched_published if art["template_id"] is not None
+    }
+    template_map: dict[int, Template] = {}
+    if template_ids:
+        templates = db.scalars(select(Template).where(Template.id.in_(template_ids))).all()
+        template_map = {tpl.id: tpl for tpl in templates}
+
+    grouped: dict[int | None, list[dict[str, Any]]] = {}
+    for art in enriched_published:
+        grouped.setdefault(art["template_id"], []).append(art)
+
+    groups: list[dict[str, Any]] = []
+    for tpl_id, group_articles in grouped.items():
+        tpl = template_map.get(tpl_id) if tpl_id is not None else None
+        good_count = sum(1 for a in group_articles if a.get("self_rating") == SelfRating.GOOD.value)
+        avg_count = sum(
+            1 for a in group_articles if a.get("self_rating") == SelfRating.AVERAGE.value
+        )
+        poor_count = sum(1 for a in group_articles if a.get("self_rating") == SelfRating.POOR.value)
+
+        groups.append(
+            {
+                "template_id": tpl_id,
+                "template_name": tpl.name if tpl else "未绑定模板",
+                "template_category": tpl.category if tpl else None,
+                "template_status": tpl.status if tpl else None,
+                "articles": group_articles,
+                "rating_summary": {
+                    "good": good_count,
+                    "average": avg_count,
+                    "poor": poor_count,
+                },
+            }
+        )
+
+    groups.sort(
+        key=lambda g: (
+            -len(g["articles"]),
+            g["template_id"] if g["template_id"] is not None else 10**9,
+        )
+    )
+    return groups
+
+
+def publish_and_review_article(
+    db: Session,
+    article_id: int,
+    payload: ArticlePublishRequest,
+) -> dict[str, Any]:
+    article = db.get(Article, article_id)
+    if article is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+
+    next_status = payload.status.value if payload.status is not None else article.status
+    next_url = (
+        payload.publish_url
+        if payload.publish_url is not None
+        else (article.publish_url or "").strip()
+    )
+
+    if next_status == ArticleStatus.PUBLISHED.value and not next_url:
+        raise HTTPException(
+            status_code=400,
+            detail="状态切换为「已发」时，必须回填公众号正式发布链接",
+        )
+
+    if payload.status is not None:
+        article.status = next_status
+    if payload.publish_url is not None:
+        article.publish_url = next_url
+    if "self_rating" in payload.model_fields_set:
+        article.self_rating = (
+            payload.self_rating.value if payload.self_rating is not None else None
+        )
+    if payload.review_note is not None:
+        article.review_note = payload.review_note
+
+    article.updated_at = utcnow()
+    db.commit()
+    db.refresh(article)
+    return _enrich_articles(db, [article])[0]

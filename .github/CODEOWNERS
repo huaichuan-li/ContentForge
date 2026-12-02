@@ -1,0 +1,66 @@
+# ==============================================================================
+# ContentForge（图文线中台）CODEOWNERS 路由规则
+# ==============================================================================
+#
+# 使用说明（5 人团队初始化必做）：
+# 1. 将下方占位符 GitHub 用户名替换为真实成员的 GitHub Handle（保留 `@` 前缀）：
+#    - @tech-lead        -> 技术负责人（负责共享核心层、CI、架构文档与发版合并）
+#    - @member-sources   -> 模块 1 负责人（信息源管理 · 采集层）
+#    - @member-topics    -> 模块 2 负责人（今日可写清单 · 整理层）
+#    - @member-templates -> 模块 3 负责人（模板库 · 结构资产层 & 爆款提炼流）
+#    - @member-studio    -> 模块 4 负责人（成稿工作台 · 成稿层）
+#    - @member-articles  -> 模块 5 负责人（稿件与复盘列表 · 闭环层）
+# 2. 在 GitHub 仓库 Settings -> Branches -> Branch protection rules 中，
+#    为 `main` 和 `dev` 分支开启：
+#    - Require a pull request before merging
+#    - Require review from Code Owners
+#    - Require status checks to pass before merging (backend-check / frontend-check)
+# 3. 说明：GitHub 按“最后一条匹配规则生效”原则解析，因此先声明全局兜底，再声明具体模块。
+# ==============================================================================
+
+# ---- 全局兜底 & 仓库级配置 / 文档 / CI ----
+*                                       @tech-lead
+/.github/                               @tech-lead
+/docs/                                  @tech-lead
+/README.md                              @tech-lead
+/CONTRIBUTING.md                        @tech-lead
+/.env.example                           @tech-lead
+/.gitignore                             @tech-lead
+
+# ---- 共享核心层（5 人只读依赖，变更需经过 @tech-lead 审批） ----
+/backend/pyproject.toml                 @tech-lead
+/backend/app/main.py                    @tech-lead
+/backend/app/core/                      @tech-lead
+/backend/tests/                         @tech-lead
+/frontend/package.json                  @tech-lead
+/frontend/vite.config.ts                @tech-lead
+/frontend/tsconfig.json                 @tech-lead
+/frontend/tsconfig.app.json             @tech-lead
+/frontend/tsconfig.node.json            @tech-lead
+/frontend/tailwind.config.js            @tech-lead
+/frontend/postcss.config.js             @tech-lead
+/frontend/index.html                    @tech-lead
+/frontend/src/App.tsx                   @tech-lead
+/frontend/src/main.tsx                  @tech-lead
+/frontend/src/index.css                 @tech-lead
+/frontend/src/shared/                   @tech-lead
+
+# ---- 模块 1：信息源管理（采集层） ----
+/backend/app/modules/sources/           @member-sources
+/frontend/src/modules/sources/          @member-sources
+
+# ---- 模块 2：今日可写清单（整理层） ----
+/backend/app/modules/topics/            @member-topics
+/frontend/src/modules/topics/           @member-topics
+
+# ---- 模块 3：模板库（结构资产层 · 含爆款图文提炼流） ----
+/backend/app/modules/templates/         @member-templates
+/frontend/src/modules/templates/        @member-templates
+
+# ---- 模块 4：成稿工作台（成稿层 · 最核心体验区） ----
+/backend/app/modules/studio/            @member-studio
+/frontend/src/modules/studio/           @member-studio
+
+# ---- 模块 5：稿件与复盘列表（闭环层 · 承接流程 7–8 步） ----
+/backend/app/modules/articles/          @member-articles
+/frontend/src/modules/articles/         @member-articles

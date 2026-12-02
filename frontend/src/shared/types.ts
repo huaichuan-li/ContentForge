@@ -1,0 +1,277 @@
+export interface ApiResponse<T> {
+  code: number;
+  message: string;
+  data: T;
+}
+
+export type SourceType = 'rss' | 'manual';
+
+export type TopicStatus = 'pending' | 'selected' | 'starred' | 'ignored' | 'drafted';
+
+export type TemplateCategory =
+  | 'quick_comment'
+  | 'deep_dive'
+  | 'tool_review'
+  | 'opinion_clash';
+
+export type TemplateStatus = 'draft_pending' | 'active' | 'disabled';
+
+export type ArticleStatus = 'draft' | 'in_review' | 'ready' | 'published';
+
+export type SelfRating = 'good' | 'average' | 'poor';
+
+export interface Source {
+  id: number;
+  name: string;
+  source_type: SourceType;
+  url: string;
+  fetch_interval_minutes: number;
+  tags: string[];
+  ip_topic: string;
+  weight: number;
+  is_active: boolean;
+  last_fetched_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SourcePayload {
+  name: string;
+  source_type: SourceType;
+  url: string;
+  fetch_interval_minutes: number;
+  tags: string[];
+  ip_topic: string;
+  weight: number;
+  is_active?: boolean;
+}
+
+export interface Material {
+  id: number;
+  source_id: number | null;
+  title: string;
+  url: string;
+  summary: string;
+  content: string;
+  source_name: string;
+  tags: string[];
+  published_at: string | null;
+  fetched_at: string;
+  is_manual: boolean;
+}
+
+export interface ManualMaterialPayload {
+  title: string;
+  url: string;
+  content: string;
+  summary?: string;
+  tags?: string[];
+  source_name?: string;
+  create_topic_directly: boolean;
+}
+
+export interface ManualMaterialResult {
+  material: Material;
+  created_topic_id: number | null;
+}
+
+export interface FetchResult {
+  source_id?: number;
+  fetched_count: number;
+  inserted_count: number;
+  deduplicated_count: number;
+  materials?: Material[];
+}
+
+export interface TopicBriefing {
+  id: number;
+  title: string;
+  one_line_summary: string;
+  why_worth_writing: string;
+  source_count: number;
+  heat_score: number;
+  timeliness_score: number;
+  relevance_score: number;
+  recommended_template_id: number | null;
+  recommended_template_name: string | null;
+  status: TopicStatus;
+  is_manual: boolean;
+  merged_from_ids: number[];
+  briefing_date: string;
+  materials: Material[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ManualTopicPayload {
+  title: string;
+  url: string;
+  content: string;
+  one_line_summary?: string;
+  why_worth_writing?: string;
+  recommended_template_id?: number | null;
+}
+
+export interface OpeningHook {
+  hook_type: string;
+  writing_instruction: string;
+  suggested_words: number;
+}
+
+export interface ArgumentSlot {
+  slot_name: string;
+  progression_logic: string;
+  writing_guidance: string;
+}
+
+export interface Template {
+  id: number;
+  name: string;
+  category: TemplateCategory;
+  target_ip: string;
+  status: TemplateStatus;
+  title_formulas: string[];
+  opening_hook: OpeningHook;
+  argument_slots: ArgumentSlot[];
+  case_citation_rules: string;
+  ending_action: string;
+  tone_style: string;
+  forbidden_words: string[];
+  case_preferences: string;
+  extraction_rationale: string;
+  source_article_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TemplatePayload = Omit<Template, 'id' | 'created_at' | 'updated_at'>;
+
+export interface TemplateExtractRequest {
+  category: TemplateCategory;
+  sample_articles: string[];
+  highlight_note?: string;
+  source_article_id?: number | null;
+}
+
+export interface TemplateExtractResult {
+  suggested_name: string;
+  category: TemplateCategory;
+  title_formulas: string[];
+  opening_hook: OpeningHook;
+  argument_slots: ArgumentSlot[];
+  case_citation_rules: string;
+  ending_action: string;
+  tone_style: string;
+  forbidden_words: string[];
+  case_preferences: string;
+  extraction_rationale: string;
+}
+
+export interface TrialPreviewResult {
+  preview_title: string;
+  preview_outline: string[];
+  preview_opening: string;
+  alignment_note: string;
+}
+
+export interface CitationItem {
+  ref_index: number;
+  material_id: number | null;
+  title: string;
+  url: string;
+  source_name: string;
+  snippet: string;
+}
+
+export interface Article {
+  id: number;
+  topic_id: number | null;
+  template_id: number | null;
+  topic_title?: string | null;
+  template_name?: string | null;
+  template_category?: TemplateCategory | null;
+  title: string;
+  title_options: string[];
+  outline: string[];
+  content_markdown: string;
+  citations: CitationItem[];
+  personal_viewpoint: string;
+  status: ArticleStatus;
+  publish_url: string;
+  self_rating: SelfRating | null;
+  review_note: string;
+  generation_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioContext {
+  topic: TopicBriefing | null;
+  available_materials: Material[];
+  selected_material_ids: number[];
+  active_templates: Template[];
+  recommended_template_id: number | null;
+  article: Article | null;
+}
+
+export interface WeChatExportResult {
+  html: string;
+  plain_text: string;
+  title: string;
+}
+
+export interface ArticleListResult {
+  items: Article[];
+  meta: {
+    total: number;
+    published_count: number;
+    weekly_target: number;
+  };
+}
+
+export interface WeeklyReviewGroup {
+  template_id: number | null;
+  template_name: string;
+  template_category: TemplateCategory | null;
+  template_status: TemplateStatus | null;
+  articles: Article[];
+  rating_summary: {
+    good: number;
+    average: number;
+    poor: number;
+  };
+}
+
+export const TEMPLATE_CATEGORY_LABELS: Record<TemplateCategory, string> = {
+  quick_comment: '快讯速评',
+  deep_dive: '深度拆解',
+  tool_review: '工具实测',
+  opinion_clash: '观点对垒',
+};
+
+export const TEMPLATE_STATUS_LABELS: Record<TemplateStatus, string> = {
+  draft_pending: '草稿待验证',
+  active: '启用',
+  disabled: '停用',
+};
+
+export const TOPIC_STATUS_LABELS: Record<TopicStatus, string> = {
+  pending: '待选',
+  selected: '已选定',
+  starred: '已标星',
+  ignored: '已忽略',
+  drafted: '已成稿',
+};
+
+export const ARTICLE_STATUS_LABELS: Record<ArticleStatus, string> = {
+  draft: '草稿',
+  in_review: '待审',
+  ready: '可发',
+  published: '已发',
+};
+
+export const SELF_RATING_LABELS: Record<SelfRating, string> = {
+  good: '好',
+  average: '一般',
+  poor: '差',
+};
