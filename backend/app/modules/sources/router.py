@@ -10,16 +10,37 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.responses import ok
 from app.modules.sources import service
-from app.modules.sources.schemas import ManualMaterialCreate, SourceCreate, SourceUpdate
+from app.modules.sources.schemas import (
+    ManualMaterialCreate,
+    ParseUrlRequest,
+    SchedulerToggleRequest,
+    SourceCreate,
+    SourceUpdate,
+    TestFeedRequest,
+)
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 
 
 @router.get("")
-def list_sources(db: DbSession) -> dict[str, Any]:
-    """List all configured sources ordered by id desc."""
-    return ok(service.list_sources(db))
+def list_sources(
+    db: DbSession,
+    source_type: Annotated[str | None, Query()] = None,
+    is_active: Annotated[bool | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
+    sort_by: Annotated[str | None, Query()] = None,
+) -> dict[str, Any]:
+    """List configured sources with material counts, schedule status, filter & sort."""
+    return ok(
+        service.list_sources(
+            db,
+            source_type=source_type,
+            is_active=is_active,
+            q=q,
+            sort_by=sort_by,
+        )
+    )
 
 
 @router.post("")
@@ -31,10 +52,43 @@ def create_source(
     return ok(service.create_source(db, payload))
 
 
+@router.post("/test-feed")
+async def test_feed(payload: TestFeedRequest) -> dict[str, Any]:
+    """Test RSS/Atom feed connectivity and preview latest entries without saving."""
+    return ok(await service.test_feed_endpoint(payload.url))
+
+
 @router.post("/fetch-all")
 async def fetch_all_sources(db: DbSession) -> dict[str, Any]:
     """Fetch materials from all active RSS sources."""
     return ok(await service.fetch_all_active_sources(db))
+
+
+@router.post("/fetch-due")
+async def fetch_due_sources(db: DbSession) -> dict[str, Any]:
+    """Fetch only active RSS sources that are currently due based on interval."""
+    return ok(await service.fetch_due_sources(db))
+
+
+@router.get("/scheduler/status")
+def get_scheduler_status(db: DbSession) -> dict[str, Any]:
+    """Return built-in periodic fetch scheduler status and due source count."""
+    return ok(service.get_scheduler_status(db))
+
+
+@router.post("/scheduler/toggle")
+async def toggle_scheduler(
+    payload: SchedulerToggleRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Enable/disable periodic RSS fetching and optionally update tick interval."""
+    return ok(
+        service.toggle_scheduler(
+            db,
+            enabled=payload.enabled,
+            tick_seconds=payload.tick_seconds,
+        )
+    )
 
 
 @router.get("/materials")
@@ -42,19 +96,56 @@ def list_materials(
     db: DbSession,
     source_id: Annotated[int | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
+    tag: Annotated[str | None, Query()] = None,
+    hours: Annotated[int | None, Query(ge=1, le=720)] = None,
+    only_manual: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> dict[str, Any]:
-    """List raw materials from the deduplicated pool."""
-    return ok(service.list_materials(db, source_id=source_id, q=q, limit=limit))
+    """List raw materials from the deduplicated pool with search, tag & time filters."""
+    return ok(
+        service.list_materials(
+            db,
+            source_id=source_id,
+            q=q,
+            tag=tag,
+            hours=hours,
+            only_manual=only_manual,
+            limit=limit,
+        )
+    )
+
+
+@router.post("/materials/parse-url")
+async def parse_material_url(payload: ParseUrlRequest) -> dict[str, Any]:
+    """SSRF-safely fetch and extract title, summary, content, and tags from a webpage."""
+    return ok(await service.parse_url_endpoint(payload.url))
 
 
 @router.post("/materials/manual")
-def create_manual_material(
+async def create_manual_material(
     payload: ManualMaterialCreate,
     db: DbSession,
 ) -> dict[str, Any]:
-    """Manually ingest a material and optionally jump straight into a topic."""
-    return ok(service.create_manual_material(db, payload))
+    """Manually ingest a material (with optional auto URL extract) and optional jump-to-topic."""
+    return ok(await service.create_manual_material(db, payload))
+
+
+@router.delete("/materials/{material_id}")
+def delete_material(
+    material_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Delete a material from the raw material pool."""
+    return ok(service.delete_material(db, material_id))
+
+
+@router.post("/materials/{material_id}/to-topic")
+def material_to_topic(
+    material_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Convert any existing pool material into a jump-queue manual topic for Studio."""
+    return ok(service.material_to_topic(db, material_id))
 
 
 @router.put("/{source_id}")

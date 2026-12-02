@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.config import settings
 from app.core.responses import SourceType
@@ -104,6 +104,9 @@ class SourceRead(BaseModel):
     weight: int
     is_active: bool
     last_fetched_at: datetime | None
+    material_count: int = 0
+    next_fetch_at: datetime | None = None
+    is_due: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -127,23 +130,15 @@ class MaterialRead(BaseModel):
 class ManualMaterialCreate(BaseModel):
     """Manual fallback entry (网页/邮件兜底补料入口)."""
 
-    title: str = Field(..., min_length=1, max_length=300)
+    title: str = Field(default="", max_length=300)
     url: str = Field(default="", max_length=1000)
-    content: str = Field(..., min_length=1)
+    content: str = Field(default="")
     summary: str = Field(default="")
     tags: list[str] = Field(default_factory=list)
     source_name: str = Field(default="手动录入", max_length=200)
     create_topic_directly: bool = Field(default=False)
 
-    @field_validator("title", "content")
-    @classmethod
-    def require_non_blank(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not cleaned:
-            raise ValueError("标题与正文不能为空")
-        return cleaned
-
-    @field_validator("url", "summary", "source_name")
+    @field_validator("title", "url", "content", "summary", "source_name")
     @classmethod
     def strip_text(cls, v: str) -> str:
         return v.strip()
@@ -153,12 +148,60 @@ class ManualMaterialCreate(BaseModel):
     def clean_tags(cls, v: list[str]) -> list[str]:
         return [tag.strip() for tag in v if tag and tag.strip()]
 
+    @model_validator(mode="after")
+    def validate_content_or_url(self) -> ManualMaterialCreate:
+        if not self.content and not self.url:
+            raise ValueError("正文内容与网页链接不能同时为空")
+        if not self.title and not self.url:
+            raise ValueError("未提供网页链接时，素材标题不能为空")
+        return self
+
+
+class TestFeedRequest(BaseModel):
+    """Request body for live RSS/Atom connectivity and preview test."""
+
+    url: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("订阅源 URL 不能为空")
+        return cleaned
+
+
+class ParseUrlRequest(BaseModel):
+    """Request body for SSRF-safe webpage auto-extraction."""
+
+    url: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("网页 URL 不能为空")
+        return cleaned
+
+
+class SchedulerToggleRequest(BaseModel):
+    """Enable/disable the built-in periodic RSS fetch scheduler."""
+
+    enabled: bool
+    tick_seconds: int | None = Field(default=None, ge=60, le=3600)
+
 
 class FetchSourceResult(BaseModel):
     source_id: int
     fetched_count: int
     inserted_count: int
     deduplicated_count: int
+    url_dedup_count: int = 0
+    title_dedup_count: int = 0
+    fetch_mode: str = "live"
+    error_message: str | None = None
+    dedup_details: list[dict[str, Any]] = Field(default_factory=list)
     materials: list[dict[str, Any]]
 
 
@@ -167,5 +210,10 @@ class FetchAllResult(BaseModel):
     fetched_count: int
     inserted_count: int
     deduplicated_count: int
+    url_dedup_count: int = 0
+    title_dedup_count: int = 0
+    fetch_mode: str = "live"
+    error_message: str | None = None
+    dedup_details: list[dict[str, Any]] = Field(default_factory=list)
     materials: list[dict[str, Any]]
     results: list[dict[str, Any]]

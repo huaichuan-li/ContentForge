@@ -5,7 +5,7 @@
 # 使用说明（5 人团队初始化必做）：
 # 1. 将下方占位符 GitHub 用户名替换为真实成员的 GitHub Handle（保留 `@` 前缀）：
 #    - @tech-lead        -> 技术负责人（负责共享核心层、CI、架构文档与发版合并）
-#    - @member-sources   -> 模块 1 负责人（信息源管理 · 采集层）
+#    - @Boooooobbb       -> 模块 1 负责人（信息源管理 · 采集层，已绑定）
 #    - @member-topics    -> 模块 2 负责人（今日可写清单 · 整理层）
 #    - @member-templates -> 模块 3 负责人（模板库 · 结构资产层 & 爆款提炼流）
 #    - @member-studio    -> 模块 4 负责人（成稿工作台 · 成稿层）
@@ -46,8 +46,8 @@
 /frontend/src/shared/                   @tech-lead
 
 # ---- 模块 1：信息源管理（采集层） ----
-/backend/app/modules/sources/           @member-sources
-/frontend/src/modules/sources/          @member-sources
+/backend/app/modules/sources/           @Boooooobbb
+/frontend/src/modules/sources/          @Boooooobbb
 
 # ---- 模块 2：今日可写清单（整理层） ----
 /backend/app/modules/topics/            @member-topics
