@@ -15,6 +15,7 @@ import type {
   TopicStatus,
 } from '@/shared/types';
 import { detectUrlInInput, extractIdeaTitle } from './utils';
+import { readCachedWeeklyTarget } from '@/shared/weeklyTarget';
 
 export interface ApiResult<T> {
   data: T;
@@ -107,7 +108,7 @@ export async function fetchLatestDraft(): Promise<ApiResult<Article | null>> {
         meta: {
           total: drafts.length,
           published_count: MOCK_ARTICLES.filter((a) => a.status === 'published').length,
-          weekly_target: 5,
+          weekly_target: readCachedWeeklyTarget(),
         },
       };
     },

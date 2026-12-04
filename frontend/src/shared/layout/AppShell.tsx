@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   Compass,
   Feather,
   FileCheck2,
   LayoutTemplate,
+  Loader2,
   Menu,
+  Minus,
+  Pencil,
   PenTool,
+  Plus,
   RefreshCw,
   Rss,
   X,
@@ -15,6 +19,17 @@ import { apiRequestWithFallback, checkBackendHealth } from '@/shared/api';
 import { SectionLabel } from '@/shared/components/ui';
 import { MOCK_ARTICLES } from '@/shared/mockData';
 import type { ArticleListResult } from '@/shared/types';
+import {
+  clampWeeklyTarget,
+  MAX_WEEKLY_TARGET,
+  MIN_WEEKLY_TARGET,
+  parseWeeklyTargetInput,
+  readCachedWeeklyTarget,
+  subscribeWeeklyTargetUpdated,
+  updateWeeklyTarget,
+  WEEKLY_TARGET_PRESETS,
+  writeCachedWeeklyTarget,
+} from '@/shared/weeklyTarget';
 
 interface NavItem {
   label: string;
@@ -53,7 +68,7 @@ function getFallbackArticles(): ArticleListResult {
     meta: {
       total: MOCK_ARTICLES.length,
       published_count: publishedCount,
-      weekly_target: 5,
+      weekly_target: readCachedWeeklyTarget(),
     },
   };
 }
@@ -78,6 +93,12 @@ export function AppShell({ children }: AppShellProps) {
       target: fallback.meta.weekly_target,
     };
   });
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [draftTargetInput, setDraftTargetInput] = useState<string>(() =>
+    String(readCachedWeeklyTarget())
+  );
+  const [savingTarget, setSavingTarget] = useState(false);
+  const [targetError, setTargetError] = useState<string | null>(null);
 
   const refreshHealth = useCallback(async () => {
     setHealth((prev) => ({ ...prev, checking: true }));
@@ -110,10 +131,15 @@ export function AppShell({ children }: AppShellProps) {
       '/articles',
       getFallbackArticles
     )
-      .then(({ data }) => {
+      .then(({ data, fromMock }) => {
         if (!active) return;
         const target =
-          data.meta.weekly_target > 0 ? data.meta.weekly_target : 5;
+          data.meta.weekly_target > 0
+            ? clampWeeklyTarget(data.meta.weekly_target)
+            : readCachedWeeklyTarget();
+        if (!fromMock && data.meta.weekly_target > 0) {
+          writeCachedWeeklyTarget(target);
+        }
         setWeeklyGoal({
           published: data.meta.published_count,
           target,
@@ -127,10 +153,76 @@ export function AppShell({ children }: AppShellProps) {
     };
   }, [location.pathname]);
 
+  useEffect(() => {
+    return subscribeWeeklyTargetUpdated((detail) => {
+      setWeeklyGoal((prev) => ({
+        published:
+          typeof detail.publishedCount === 'number'
+            ? detail.publishedCount
+            : prev.published,
+        target: detail.weeklyTarget,
+      }));
+      setDraftTargetInput(String(detail.weeklyTarget));
+    });
+  }, []);
+
+  const openTargetEditor = () => {
+    setDraftTargetInput(String(weeklyGoal.target));
+    setTargetError(null);
+    setEditingTarget(true);
+  };
+
+  const closeTargetEditor = () => {
+    if (savingTarget) return;
+    setEditingTarget(false);
+    setTargetError(null);
+  };
+
+  const stepDraftTarget = (delta: number) => {
+    const current = parseWeeklyTargetInput(draftTargetInput) ?? weeklyGoal.target;
+    setDraftTargetInput(String(clampWeeklyTarget(current + delta)));
+    setTargetError(null);
+  };
+
+  const handleSaveTarget = async () => {
+    const parsed = parseWeeklyTargetInput(draftTargetInput);
+    if (parsed === null) {
+      setTargetError(`请输入 ${MIN_WEEKLY_TARGET}–${MAX_WEEKLY_TARGET} 的整数`);
+      return;
+    }
+
+    setSavingTarget(true);
+    setTargetError(null);
+    try {
+      const res = await updateWeeklyTarget(parsed);
+      setWeeklyGoal((prev) => ({
+        published: res.fromMock ? prev.published : res.data.published_count,
+        target: res.data.weekly_target,
+      }));
+      setEditingTarget(false);
+    } catch (err) {
+      setTargetError(err instanceof Error ? err.message : '保存目标失败');
+    } finally {
+      setSavingTarget(false);
+    }
+  };
+
+  const handleTargetInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void handleSaveTarget();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTargetEditor();
+    }
+  };
+
   const weeklyPercent = Math.min(
     100,
     Math.round((weeklyGoal.published / Math.max(1, weeklyGoal.target)) * 100)
   );
+  const weeklyTargetReached = weeklyGoal.published >= weeklyGoal.target;
+  const parsedDraftTarget = parseWeeklyTargetInput(draftTargetInput);
 
   const statusTooltip = health.checking
     ? '正在检测本地服务连接状态'
@@ -219,24 +311,148 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Quiet Footer: Weekly Goal + Whisper Status */}
       <div className="space-y-3 border-t border-[#d1d1cd] px-4 py-4">
-        <Link
-          to="/articles"
-          onClick={() => setMobileMenuOpen(false)}
-          className="block space-y-2 rounded-[12px] px-1.5 py-1 transition-colors hover:bg-[#ece8df]/70"
-        >
-          <div className="flex items-center justify-between text-[12px] leading-[1.43]">
-            <span className="font-normal text-[#72706b]">本周已发</span>
-            <span className="font-medium tabular-nums text-[#27251e]">
-              {weeklyGoal.published} / {weeklyGoal.target} 篇
-            </span>
+        {editingTarget ? (
+          <div className="space-y-2 rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] leading-[1.43] font-medium text-[#27251e]">
+                设置每周目标
+              </span>
+              <button
+                type="button"
+                onClick={closeTargetEditor}
+                disabled={savingTarget}
+                aria-label="取消修改每周目标"
+                className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => stepDraftTarget(-1)}
+                disabled={savingTarget || (parsedDraftTarget !== null && parsedDraftTarget <= MIN_WEEKLY_TARGET)}
+                aria-label="减少每周目标"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5] text-[#27251e] transition-colors hover:bg-[#ece8df] disabled:opacity-45"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <input
+                type="number"
+                min={MIN_WEEKLY_TARGET}
+                max={MAX_WEEKLY_TARGET}
+                step={1}
+                value={draftTargetInput}
+                disabled={savingTarget}
+                autoFocus
+                onChange={(e) => {
+                  setDraftTargetInput(e.target.value);
+                  setTargetError(null);
+                }}
+                onKeyDown={handleTargetInputKeyDown}
+                aria-label="每周目标篇数"
+                className="h-7 w-full min-w-0 rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5] px-2 text-center text-[13px] font-medium tabular-nums text-[#27251e] focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+              />
+              <button
+                type="button"
+                onClick={() => stepDraftTarget(1)}
+                disabled={savingTarget || (parsedDraftTarget !== null && parsedDraftTarget >= MAX_WEEKLY_TARGET)}
+                aria-label="增加每周目标"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5] text-[#27251e] transition-colors hover:bg-[#ece8df] disabled:opacity-45"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveTarget()}
+                disabled={savingTarget}
+                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-[8px] bg-[#27251e] px-2.5 text-[12px] font-medium text-[#faf8f5] transition-colors hover:bg-[#27251e]/90 disabled:opacity-50"
+              >
+                {savingTarget ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  '保存'
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {WEEKLY_TARGET_PRESETS.map((preset) => {
+                const isSelected = parsedDraftTarget === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={savingTarget}
+                    onClick={() => {
+                      setDraftTargetInput(String(preset));
+                      setTargetError(null);
+                    }}
+                    className={[
+                      'flex-1 rounded-full border px-1.5 py-0.5 text-[11px] font-normal tabular-nums transition-colors',
+                      isSelected
+                        ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                        : 'border-[#d1d1cd] bg-[#faf8f5] text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]',
+                    ].join(' ')}
+                  >
+                    {preset} 篇
+                  </button>
+                );
+              })}
+            </div>
+
+            {targetError ? (
+              <p className="text-[11px] leading-[1.4] font-normal text-[#9a3412]">
+                {targetError}
+              </p>
+            ) : null}
           </div>
-          <div className="h-[3px] w-full overflow-hidden rounded-full bg-[#d1d1cd]">
-            <div
-              className="h-full rounded-full bg-[#27251e] transition-all duration-300"
-              style={{ width: `${weeklyPercent}%` }}
-            />
+        ) : (
+          <div className="space-y-1.5 px-1.5 py-1">
+            <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.43]">
+              <Link
+                to="/articles"
+                onClick={() => setMobileMenuOpen(false)}
+                className="font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
+              >
+                本周已发
+              </Link>
+              <button
+                type="button"
+                onClick={openTargetEditor}
+                title="点击修改每周发布目标"
+                aria-label="修改每周发布目标"
+                className="group inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-medium tabular-nums text-[#27251e] transition-colors hover:bg-[#ece8df]"
+              >
+                <span>
+                  {weeklyGoal.published} / {weeklyGoal.target} 篇
+                </span>
+                <Pencil
+                  className="h-3 w-3 text-[#92918b] transition-colors group-hover:text-[#27251e]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+            <Link
+              to="/articles"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-0.5"
+              aria-label="查看稿件与复盘"
+            >
+              <div className="h-[3px] w-full overflow-hidden rounded-full bg-[#d1d1cd]">
+                <div
+                  className={[
+                    'h-full rounded-full transition-all duration-300',
+                    weeklyTargetReached ? 'bg-[#016a71]' : 'bg-[#27251e]',
+                  ].join(' ')}
+                  style={{ width: `${weeklyPercent}%` }}
+                />
+              </div>
+            </Link>
           </div>
-        </Link>
+        )}
 
         <div
           title={statusTooltip}

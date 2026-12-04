@@ -506,3 +506,18 @@ def test_module4_studio_and_module5_articles_closed_loop(client: TestClient) -> 
     assert cleared["self_rating"] is None
     assert cleared["status"] == "published"
     assert cleared["publish_url"] == "https://mp.weixin.qq.com/s/e2e-closed-loop-verified"
+
+    # Configurable weekly target endpoint & persistence
+    target_info = _assert_ok(client.get("/api/v1/articles/weekly-target"))
+    assert target_info["weekly_target"] == 5
+
+    updated_target = _assert_ok(
+        client.put("/api/v1/articles/weekly-target", json={"weekly_target": 8})
+    )
+    assert updated_target["weekly_target"] == 8
+
+    articles_after_target = _assert_ok(client.get("/api/v1/articles"))
+    assert articles_after_target["meta"]["weekly_target"] == 8
+
+    bad_target = client.put("/api/v1/articles/weekly-target", json={"weekly_target": 0})
+    assert bad_target.status_code == 422

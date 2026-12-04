@@ -6,13 +6,101 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.models import Article, Template, TopicBriefing, utcnow
+from app.core.models import Article, RuntimeKV, Template, TopicBriefing, utcnow
 from app.core.responses import ArticleStatus, SelfRating
 from app.modules.articles.schemas import ArticlePublishRequest
 
-WEEKLY_TARGET = 5
+DEFAULT_WEEKLY_TARGET = 5
+WEEKLY_TARGET = DEFAULT_WEEKLY_TARGET
+MIN_WEEKLY_TARGET = 1
+MAX_WEEKLY_TARGET = 50
+EDITORIAL_SETTINGS_KV_KEY = "editorial_settings"
+
+
+def _count_published_articles(db: Session) -> int:
+    count = (
+        db.scalar(
+            select(func.count(Article.id)).where(Article.status == ArticleStatus.PUBLISHED.value)
+        )
+        or 0
+    )
+    return int(count)
+
+
+def get_weekly_target(db: Session) -> int:
+    """Read user-configured weekly target from durable RuntimeKV, defaulting cleanly to 5."""
+    row = db.get(RuntimeKV, EDITORIAL_SETTINGS_KV_KEY)
+    if row is None or not isinstance(row.value, dict):
+        return DEFAULT_WEEKLY_TARGET
+
+    raw = row.value.get("weekly_target")
+    if isinstance(raw, bool):
+        return DEFAULT_WEEKLY_TARGET
+
+    try:
+        parsed = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_WEEKLY_TARGET
+
+    if MIN_WEEKLY_TARGET <= parsed <= MAX_WEEKLY_TARGET:
+        return parsed
+    return DEFAULT_WEEKLY_TARGET
+
+
+def get_weekly_target_info(db: Session) -> dict[str, int]:
+    """Return current weekly publishing target, published count, and allowed bounds."""
+    return {
+        "weekly_target": get_weekly_target(db),
+        "published_count": _count_published_articles(db),
+        "min": MIN_WEEKLY_TARGET,
+        "max": MAX_WEEKLY_TARGET,
+    }
+
+
+def set_weekly_target(db: Session, target: int) -> dict[str, int]:
+    """Persist user-configured weekly publishing target in durable RuntimeKV."""
+    if (
+        isinstance(target, bool)
+        or not isinstance(target, int)
+        or not (MIN_WEEKLY_TARGET <= target <= MAX_WEEKLY_TARGET)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"每周目标必须为 {MIN_WEEKLY_TARGET} 至 {MAX_WEEKLY_TARGET} 之间的整数",
+        )
+
+    now = utcnow()
+    row = db.get(RuntimeKV, EDITORIAL_SETTINGS_KV_KEY)
+    if row is None:
+        try:
+            db.add(
+                RuntimeKV(
+                    key=EDITORIAL_SETTINGS_KV_KEY,
+                    value={"weekly_target": target},
+                    updated_at=now,
+                )
+            )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            row = db.get(RuntimeKV, EDITORIAL_SETTINGS_KV_KEY)
+            if row is not None:
+                next_value = dict(row.value) if isinstance(row.value, dict) else {}
+                next_value["weekly_target"] = target
+                row.value = next_value
+                row.updated_at = now
+                db.commit()
+    else:
+        next_value = dict(row.value) if isinstance(row.value, dict) else {}
+        next_value["weekly_target"] = target
+        row.value = next_value
+        row.updated_at = now
+        db.commit()
+
+    return get_weekly_target_info(db)
 
 
 def _enrich_articles(db: Session, articles: list[Article]) -> list[dict[str, Any]]:
@@ -80,19 +168,14 @@ def list_articles(
     rows = list(db.scalars(stmt).all())
     items = _enrich_articles(db, rows)
 
-    published_count = (
-        db.scalar(
-            select(func.count(Article.id)).where(Article.status == ArticleStatus.PUBLISHED.value)
-        )
-        or 0
-    )
+    published_count = _count_published_articles(db)
 
     return {
         "items": items,
         "meta": {
             "total": len(items),
-            "published_count": int(published_count),
-            "weekly_target": WEEKLY_TARGET,
+            "published_count": published_count,
+            "weekly_target": get_weekly_target(db),
         },
     }
 

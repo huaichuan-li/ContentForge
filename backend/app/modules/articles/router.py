@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.responses import ok
 from app.modules.articles import service
-from app.modules.articles.schemas import ArticlePublishRequest
+from app.modules.articles.schemas import ArticlePublishRequest, WeeklyTargetUpdate
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
@@ -22,7 +22,7 @@ def list_articles(
     status: Annotated[str | None, Query()] = None,
     template_id: Annotated[int | None, Query()] = None,
 ) -> dict[str, Any]:
-    """List articles with status/template filters and lightweight W8 progress metadata."""
+    """List articles with status/template filters and lightweight progress metadata."""
     return ok(service.list_articles(db, status=status, template_id=template_id))
 
 
@@ -30,6 +30,21 @@ def list_articles(
 def get_weekly_review(db: DbSession) -> dict[str, Any]:
     """Lightweight weekly review grouped by template (must precede /{article_id})."""
     return ok(service.get_weekly_review(db))
+
+
+@router.get("/weekly-target")
+def get_weekly_target(db: DbSession) -> dict[str, Any]:
+    """Get user-configurable weekly publishing target (must precede /{article_id})."""
+    return ok(service.get_weekly_target_info(db))
+
+
+@router.put("/weekly-target")
+def update_weekly_target(
+    payload: WeeklyTargetUpdate,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Update user-configurable weekly publishing target (must precede /{article_id})."""
+    return ok(service.set_weekly_target(db, payload.weekly_target))
 
 
 @router.get("/{article_id}")

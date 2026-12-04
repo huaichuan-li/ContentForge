@@ -4,6 +4,7 @@ import {
   MOCK_TEMPLATES,
   MOCK_TOPICS,
 } from '@/shared/mockData';
+import { readCachedWeeklyTarget } from '@/shared/weeklyTarget';
 import type {
   Article,
   ArticleListResult,
@@ -57,7 +58,7 @@ function buildFallbackArticleList(filters: ArticleFilterParams): ArticleListResu
     meta: {
       total: enrichedAll.length,
       published_count: publishedCount,
-      weekly_target: 5,
+      weekly_target: readCachedWeeklyTarget(),
     },
   };
 }
