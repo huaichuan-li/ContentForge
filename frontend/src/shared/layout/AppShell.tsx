@@ -8,6 +8,8 @@ import {
   Loader2,
   Menu,
   Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   PenTool,
   Plus,
@@ -52,6 +54,9 @@ interface HealthState {
   checking: boolean;
   online: boolean;
   llmMode?: string;
+  llmModel?: string;
+  llmConfigured?: boolean;
+  database?: string;
 }
 
 interface WeeklyGoalState {
@@ -80,7 +85,10 @@ export interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const location = useLocation();
   const isStudio = location.pathname.startsWith('/studio');
+  const isStudioFocus =
+    isStudio && new URLSearchParams(location.search).get('focus') === '1';
 
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => isStudio);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState<HealthState>({
     checking: true,
@@ -100,6 +108,10 @@ export function AppShell({ children }: AppShellProps) {
   const [savingTarget, setSavingTarget] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setRailCollapsed(isStudio);
+  }, [isStudio]);
+
   const refreshHealth = useCallback(async () => {
     setHealth((prev) => ({ ...prev, checking: true }));
     const result = await checkBackendHealth();
@@ -107,6 +119,9 @@ export function AppShell({ children }: AppShellProps) {
       checking: false,
       online: result.online,
       llmMode: result.llmMode,
+      llmModel: result.llmModel,
+      llmConfigured: result.llmConfigured,
+      database: result.database,
     });
   }, []);
 
@@ -118,6 +133,9 @@ export function AppShell({ children }: AppShellProps) {
         checking: false,
         online: result.online,
         llmMode: result.llmMode,
+        llmModel: result.llmModel,
+        llmConfigured: result.llmConfigured,
+        database: result.database,
       });
     });
     return () => {
@@ -224,15 +242,35 @@ export function AppShell({ children }: AppShellProps) {
   const weeklyTargetReached = weeklyGoal.published >= weeklyGoal.target;
   const parsedDraftTarget = parseWeeklyTargetInput(draftTargetInput);
 
+  const statusDotClass = health.checking
+    ? 'animate-pulse bg-[#92918b]'
+    : !health.online
+      ? 'bg-[#92918b]'
+      : health.llmConfigured === false
+        ? 'bg-[#9a3412]'
+        : 'bg-[#27251e]';
+
+  const statusLabel = health.checking
+    ? '检测服务中…'
+    : !health.online
+      ? '演示模式'
+      : health.llmMode === 'mock'
+        ? '服务就绪 · Mock 模式'
+        : health.llmConfigured === false
+          ? '未配置模型 Key'
+          : `服务就绪 · ${health.llmModel || health.llmMode || '在线'}`;
+
   const statusTooltip = health.checking
-    ? '正在检测本地服务连接状态'
-    : health.online
-      ? health.llmMode === 'mock'
-        ? '本地服务运行中 · 当前模型：Mock 模式'
-        : health.llmMode
-          ? `本地服务运行中 · 当前模型：${health.llmMode}`
-          : '本地服务运行中'
-      : '未连接本地服务，当前以本地演示数据预览';
+    ? '正在检测后端服务与模型状态'
+    : !health.online
+      ? '未连接后端服务，当前以本地演示数据预览'
+      : health.llmMode === 'mock'
+        ? '后端运行中 · 当前模型：Mock 模式（未接入真实大模型）'
+        : health.llmConfigured === false
+          ? '已开启真实模型模式，但尚未检测到 LLM_API_KEY'
+          : `后端运行中 · 当前模型：${health.llmModel || health.llmMode}${
+              health.database ? ` · ${health.database}` : ''
+            }`;
 
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;
@@ -268,6 +306,38 @@ export function AppShell({ children }: AppShellProps) {
     );
   };
 
+  const renderCompactNavLink = (item: NavItem) => {
+    const Icon = item.icon;
+    return (
+      <li key={item.to} className="flex justify-center">
+        <NavLink
+          to={item.to}
+          title={item.label}
+          aria-label={item.label}
+          className={({ isActive }) =>
+            [
+              'flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors',
+              isActive
+                ? 'bg-[#016a71] text-[#faf8f5]'
+                : 'text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]',
+            ].join(' ')
+          }
+        >
+          {({ isActive }) => (
+            <Icon
+              className={[
+                'h-[18px] w-[18px] transition-colors',
+                isActive ? 'text-[#faf8f5]' : 'text-[#72706b]',
+              ].join(' ')}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          )}
+        </NavLink>
+      </li>
+    );
+  };
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#f4f1ea]">
       {/* Brand Header */}
@@ -286,14 +356,27 @@ export function AppShell({ children }: AppShellProps) {
             ContentForge
           </span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(false)}
-          aria-label="关闭导航菜单"
-          className="rounded-[6px] p-1.5 text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e] lg:hidden"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          {isStudio && (
+            <button
+              type="button"
+              onClick={() => setRailCollapsed(true)}
+              title="收起侧边导航栏"
+              aria-label="收起侧边导航栏"
+              className="hidden rounded-[6px] p-1.5 text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] lg:inline-flex"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="关闭导航菜单"
+            className="rounded-[6px] p-1.5 text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e] lg:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Creator Navigation */}
@@ -462,28 +545,20 @@ export function AppShell({ children }: AppShellProps) {
             <span
               className={[
                 'h-1.5 w-1.5 shrink-0 rounded-full',
-                health.checking
-                  ? 'animate-pulse bg-[#92918b]'
-                  : health.online
-                    ? 'bg-[#27251e]'
-                    : 'bg-[#92918b]',
+                statusDotClass,
               ].join(' ')}
               aria-hidden="true"
             />
             <span className="truncate text-[12px] leading-[1.43] font-normal text-[#72706b]">
-              {health.checking
-                ? '检测服务中…'
-                : health.online
-                  ? '本地服务就绪'
-                  : '演示模式'}
+              {statusLabel}
             </span>
           </div>
           <button
             type="button"
             onClick={() => void refreshHealth()}
             disabled={health.checking}
-            title="刷新服务连接状态"
-            aria-label="刷新服务连接状态"
+            title="刷新服务与模型状态"
+            aria-label="刷新服务与模型状态"
             className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] disabled:opacity-50"
           >
             <RefreshCw
@@ -498,37 +573,105 @@ export function AppShell({ children }: AppShellProps) {
     </div>
   );
 
-  return (
-    <div className="min-h-screen bg-[#faf8f5] text-[#27251e] font-normal">
-      {/* Desktop Fixed Left Rail (248px) */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-[248px] lg:flex-col lg:border-r lg:border-[#d1d1cd]">
-        {sidebarContent}
-      </aside>
+  const compactSidebarContent = (
+    <div className="flex h-full flex-col items-center bg-[#f4f1ea] py-4">
+      <Link
+        to="/topics"
+        title="ContentForge"
+        aria-label="ContentForge 首页"
+        className="flex h-9 w-9 items-center justify-center rounded-[10px] text-[#27251e] transition-colors hover:bg-[#ece8df]"
+      >
+        <Feather className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+      </Link>
 
-      {/* Mobile Top Bar */}
-      <div className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#d1d1cd] bg-[#f4f1ea] px-4 lg:hidden">
-        <Link
-          to="/topics"
-          className="flex items-center gap-2 text-[#27251e]"
-        >
-          <Feather
-            className="h-4 w-4 text-[#27251e]"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span className="text-[16px] leading-[1.5] font-medium text-[#27251e]">
-            ContentForge
-          </span>
-        </Link>
+      <button
+        type="button"
+        onClick={() => setRailCollapsed(false)}
+        title="展开导航栏"
+        aria-label="展开导航栏"
+        className="mt-2 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e]"
+      >
+        <PanelLeftOpen className="h-4 w-4" />
+      </button>
+
+      <nav aria-label="紧凑导航" className="mt-4 flex-1 space-y-2 overflow-y-auto px-1">
+        <ul className="space-y-1.5">{PRIMARY_NAV_ITEMS.map(renderCompactNavLink)}</ul>
+        <div className="mx-auto my-2 w-6 border-t border-[#d1d1cd]" />
+        <ul className="space-y-1.5">{ASSET_NAV_ITEMS.map(renderCompactNavLink)}</ul>
+      </nav>
+
+      <div className="flex flex-col items-center gap-3 border-t border-[#d1d1cd] pt-3">
         <button
           type="button"
-          onClick={() => setMobileMenuOpen(true)}
-          aria-label="打开导航菜单"
-          className="rounded-[6px] p-2 text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]"
+          onClick={() => {
+            setRailCollapsed(false);
+            openTargetEditor();
+          }}
+          title={`本周已发 ${weeklyGoal.published} / ${weeklyGoal.target} 篇（点击展开修改目标）`}
+          aria-label="展开并修改每周发布目标"
+          className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-1.5 py-1 text-[11px] font-medium tabular-nums text-[#27251e] transition-colors hover:bg-[#ece8df]"
         >
-          <Menu className="h-5 w-5" />
+          {weeklyGoal.published}/{weeklyGoal.target}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void refreshHealth()}
+          title={statusTooltip}
+          aria-label={statusTooltip}
+          className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[#ece8df]"
+        >
+          <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
         </button>
       </div>
+    </div>
+  );
+
+  return (
+    <div
+      className={[
+        'bg-[#faf8f5] text-[#27251e] font-normal',
+        isStudio ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen',
+      ].join(' ')}
+    >
+      {/* Desktop Fixed Left Rail (Hidden completely in Studio Focus mode, 60px collapsed or 248px expanded) */}
+      {!isStudioFocus && (
+        <aside
+          className={[
+            'hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col lg:border-r lg:border-[#d1d1cd] transition-[width] duration-150',
+            railCollapsed ? 'lg:w-[60px]' : 'lg:w-[248px]',
+          ].join(' ')}
+        >
+          {railCollapsed ? compactSidebarContent : sidebarContent}
+        </aside>
+      )}
+
+      {/* Mobile Top Bar (Hidden in Studio Focus mode so dedicated editor commands stay unobstructed) */}
+      {!isStudioFocus && (
+        <div className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#d1d1cd] bg-[#f4f1ea] px-4 lg:hidden">
+          <Link
+            to="/topics"
+            className="flex items-center gap-2 text-[#27251e]"
+          >
+            <Feather
+              className="h-4 w-4 text-[#27251e]"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="text-[16px] leading-[1.5] font-medium text-[#27251e]">
+              ContentForge
+            </span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="打开导航菜单"
+            className="rounded-[6px] p-2 text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </div>
+      )}
 
       {/* Mobile Drawer */}
       {mobileMenuOpen ? (
@@ -545,15 +688,28 @@ export function AppShell({ children }: AppShellProps) {
       ) : null}
 
       {/* Main Content Canvas */}
-      <main className="min-h-screen bg-[#faf8f5] lg:pl-[248px]">
-        <div
-          className={[
-            'mx-auto w-full px-6 py-8',
-            isStudio ? 'max-w-[1180px]' : 'max-w-[900px]',
-          ].join(' ')}
-        >
-          {children}
-        </div>
+      <main
+        className={[
+          'bg-[#faf8f5]',
+          isStudio
+            ? 'flex min-h-[calc(100vh-3.5rem)] flex-col lg:h-screen lg:min-h-0 lg:overflow-hidden'
+            : 'min-h-screen',
+          isStudioFocus
+            ? 'h-screen overflow-hidden lg:pl-0'
+            : railCollapsed
+              ? 'lg:pl-[60px]'
+              : 'lg:pl-[248px]',
+        ].join(' ')}
+      >
+        {isStudio ? (
+          <div className="flex h-full min-h-0 w-full flex-1 flex-col">
+            {children}
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-[900px] px-6 py-8">
+            {children}
+          </div>
+        )}
       </main>
     </div>
   );

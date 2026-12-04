@@ -17,6 +17,7 @@ interface SourceTracePaneProps {
   citations: CitationItem[];
   activeRefIndex: number | null;
   highlightToken: number;
+  embedded?: boolean;
   onToggleMaterial: (materialId: number) => void;
   onSelectLinkedOnly: () => void;
   onClearActiveRef: () => void;
@@ -40,6 +41,7 @@ export function SourceTracePane({
   citations,
   activeRefIndex,
   highlightToken,
+  embedded = false,
   onToggleMaterial,
   onSelectLinkedOnly,
   onClearActiveRef,
@@ -101,9 +103,21 @@ export function SourceTracePane({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] shadow-subtle">
+    <div
+      className={
+        embedded
+          ? 'flex h-full min-h-0 flex-col bg-transparent'
+          : 'flex h-full flex-col overflow-hidden rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] shadow-subtle'
+      }
+    >
       {/* Header */}
-      <div className="border-b border-[#e5e3de] px-4 py-4">
+      <div
+        className={
+          embedded
+            ? 'shrink-0 border-b border-[#e5e3de] px-3.5 py-3'
+            : 'shrink-0 border-b border-[#e5e3de] px-4 py-4'
+        }
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] border border-[#e5e3de] bg-[#f4f1ea] text-[#27251e]">
@@ -168,7 +182,13 @@ export function SourceTracePane({
       </div>
 
       {/* Material rows list with hairline Warm Mist dividers */}
-      <div className="max-h-[calc(100vh-260px)] flex-1 overflow-y-auto">
+      <div
+        className={
+          embedded
+            ? 'min-h-0 flex-1 overflow-y-auto'
+            : 'max-h-[calc(100vh-260px)] flex-1 overflow-y-auto'
+        }
+      >
         {visibleMaterials.length === 0 && orphanCitations.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="text-[14px] font-medium text-[#27251e]">

@@ -45,10 +45,14 @@ app.add_middleware(
 @app.get("/api/v1/health", tags=["System"])
 def health_check() -> dict[str, Any]:
     """Liveness and runtime mode probe."""
+    mode = settings.LLM_MODE.strip().lower()
+    is_live_llm = mode in {"openai", "deepseek"}
     return ok(
         {
             "status": "ok",
-            "llm_mode": settings.LLM_MODE,
+            "llm_mode": mode,
+            "llm_model": settings.LLM_MODEL if is_live_llm else "mock",
+            "llm_configured": (not is_live_llm) or bool(settings.LLM_API_KEY.strip()),
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",
             "modules": ["sources", "topics", "templates", "studio", "articles"],
         }

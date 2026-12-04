@@ -80,12 +80,15 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   }
 
   if (!response.ok) {
+    const structuredMessage = isJson ? extractErrorMessage(parsed, '') : '';
     const isClientError = response.status >= 400 && response.status < 500;
-    const message = extractErrorMessage(
-      parsed,
-      `请求失败（HTTP ${response.status}）`
-    );
-    throw new ApiClientError(message, response.status, isClientError && isJson);
+    // Surface structured JSON errors from FastAPI (including 502/503/504 live LLM failures)
+    // instead of silently falling back to demo mock data.
+    const isStructuredBackendError =
+      isJson && (Boolean(structuredMessage) || isClientError);
+    const message =
+      structuredMessage || `请求失败（HTTP ${response.status}）`;
+    throw new ApiClientError(message, response.status, isStructuredBackendError);
   }
 
   if (!isJson || typeof parsed !== 'object' || parsed === null) {
@@ -126,12 +129,18 @@ export async function apiRequestWithFallback<T>(
 interface HealthPayload {
   status: string;
   llm_mode?: string;
+  llm_model?: string;
+  llm_configured?: boolean;
+  database?: string;
   modules?: string[];
 }
 
 export async function checkBackendHealth(): Promise<{
   online: boolean;
   llmMode?: string;
+  llmModel?: string;
+  llmConfigured?: boolean;
+  database?: string;
 }> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 3000);
@@ -144,6 +153,9 @@ export async function checkBackendHealth(): Promise<{
     return {
       online: data.status === 'ok',
       llmMode: data.llm_mode,
+      llmModel: data.llm_model,
+      llmConfigured: data.llm_configured,
+      database: data.database,
     };
   } catch {
     return { online: false };

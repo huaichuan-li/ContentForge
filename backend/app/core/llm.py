@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 import httpx
+from fastapi import HTTPException
 
 from app.core.config import settings
 from app.core.responses import TemplateCategory
@@ -704,56 +705,213 @@ class MockLLMClient(LLMClient):
         }
 
 
+def _normalize_chat_endpoint(base_url: str) -> str:
+    cleaned = (base_url or "").strip().rstrip("/")
+    if not cleaned:
+        cleaned = "https://api.openai.com/v1"
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+def _is_reasoning_model(model: str) -> bool:
+    lowered = (model or "").strip().lower()
+    if not lowered:
+        return False
+    return (
+        "reasoner" in lowered
+        or "r1" in lowered
+        or lowered.startswith(("o1", "o3", "o4-mini"))
+    )
+
+
+def _extract_upstream_error_detail(response: httpx.Response) -> str:
+    try:
+        payload = response.json()
+    except Exception:  # noqa: BLE001
+        text = (response.text or "").strip()
+        return text[:180] if text else f"HTTP {response.status_code}"
+
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict):
+            msg = str(err.get("message") or "").strip()
+            if msg:
+                return msg[:180]
+        msg = str(payload.get("message") or payload.get("detail") or "").strip()
+        if msg:
+            return msg[:180]
+    return f"HTTP {response.status_code}"
+
+
+def _translate_llm_error(
+    exc: Exception,
+    *,
+    model: str,
+    base_url: str,
+    timeout: float,
+) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
+
+    if isinstance(exc, httpx.TimeoutException):
+        return HTTPException(
+            status_code=504,
+            detail=f"模型（{model}）响应超时（超过 {int(timeout)} 秒），请稍后重试或适当精简参考素材。",
+        )
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status == 401:
+            return HTTPException(
+                status_code=502,
+                detail="模型 API 鉴权失败（HTTP 401），请检查 Vercel/本地环境变量中的 LLM_API_KEY 是否正确且无多余空格。",
+            )
+        if status == 402:
+            return HTTPException(
+                status_code=502,
+                detail="模型账户余额不足（HTTP 402），请先在 DeepSeek 控制台充值后重试。",
+            )
+        if status == 404:
+            return HTTPException(
+                status_code=502,
+                detail=f"模型接口或模型名不存在（HTTP 404），请核对 LLM_BASE_URL（{base_url}）与 LLM_MODEL（{model}）。",
+            )
+        if status == 429:
+            return HTTPException(
+                status_code=502,
+                detail="模型请求触发频率或并发限制（HTTP 429），请稍等片刻后重试。",
+            )
+        upstream_msg = _extract_upstream_error_detail(exc.response)
+        return HTTPException(
+            status_code=502,
+            detail=f"模型接口返回异常（HTTP {status}）：{upstream_msg}",
+        )
+
+    if isinstance(exc, httpx.RequestError):
+        return HTTPException(
+            status_code=502,
+            detail=f"无法连接到模型接口（{base_url}），请检查网络或 LLM_BASE_URL 配置。",
+        )
+
+    if isinstance(exc, (json.JSONDecodeError, ValueError, TypeError, KeyError, IndexError)):
+        return HTTPException(
+            status_code=502,
+            detail=f"模型（{model}）返回内容未按预期 JSON 结构输出，请重试一次。",
+        )
+
+    return HTTPException(
+        status_code=502,
+        detail=f"模型调用失败（{model}），请稍后重试。",
+    )
+
+
 def _parse_json_object(raw_content: str) -> dict[str, Any]:
-    cleaned = raw_content.strip()
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_content or "", flags=re.DOTALL).strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-    parsed = json.loads(cleaned)
-    if not isinstance(parsed, dict):
-        raise TypeError("LLM response JSON root must be an object.")
-    return parsed
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
+    if fenced:
+        try:
+            parsed = json.loads(fenced.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(cleaned):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(cleaned, idx)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+
+    raise ValueError("LLM response does not contain a valid JSON object.")
 
 
 class OpenAICompatibleLLMClient(LLMClient):
-    """OpenAI-compatible chat completions client with graceful MockLLMClient fallback."""
+    """OpenAI-compatible chat completions client (DeepSeek/OpenAI) with explicit error handling."""
 
     def __init__(
         self,
         api_key: str,
         base_url: str,
         model: str,
-        timeout: float = 45.0,
+        timeout: float = 120.0,
+        fallback_to_mock: bool = False,
     ) -> None:
         self.api_key = api_key.strip()
         self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.model = model.strip()
         self.timeout = timeout
+        self.fallback_to_mock = fallback_to_mock
         self._fallback = MockLLMClient()
 
-    async def _call_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+    async def _call_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = 4096,
+    ) -> dict[str, Any]:
         if not self.api_key:
-            raise RuntimeError("LLM_API_KEY is empty; falling back to MockLLMClient.")
+            if self.fallback_to_mock:
+                raise RuntimeError("LLM_API_KEY is empty; falling back to MockLLMClient.")
+            raise HTTPException(
+                status_code=503,
+                detail="当前已启用真实模型模式，但尚未配置 LLM_API_KEY，请在环境变量中补充后重新部署。",
+            )
 
-        endpoint = f"{self.base_url}/chat/completions"
+        endpoint = _normalize_chat_endpoint(self.base_url)
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+
+        reasoning_model = _is_reasoning_model(self.model)
+        effective_system_prompt = (
+            f"{system_prompt}\n请仅输出一个合法的 JSON 对象，不要包含额外说明或 Markdown 代码块。"
+            if reasoning_model
+            else system_prompt
+        )
+        payload: dict[str, Any] = {
             "model": self.model,
-            "temperature": 0.4,
-            "response_format": {"type": "json_object"},
+            "max_tokens": max_tokens,
             "messages": [
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": effective_system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if not reasoning_model:
+            payload["temperature"] = 0.4
+            payload["response_format"] = {"type": "json_object"}
+
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(endpoint, headers=headers, json=payload)
+            if (
+                response.status_code == 400
+                and "response_format" in payload
+                and "response_format" in (response.text or "").lower()
+            ):
+                retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                response = await client.post(endpoint, headers=headers, json=retry_payload)
+
             response.raise_for_status()
             body = response.json()
-            content = body["choices"][0]["message"]["content"]
+            content = str(body["choices"][0]["message"].get("content") or "")
             return _parse_json_object(content)
 
     async def cluster_materials(
@@ -812,9 +970,15 @@ class OpenAICompatibleLLMClient(LLMClient):
                     )
                 if cleaned:
                     return cleaned
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("OpenAI cluster_materials failed (%s); falling back to mock.", exc)
-        return await self._fallback.cluster_materials(materials, ip_keywords)
+            raise ValueError("LLM cluster response missing valid clusters")
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI cluster_materials failed (%s); falling back to mock.", exc)
+                return await self._fallback.cluster_materials(materials, ip_keywords)
+            logger.error("LLM cluster_materials failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
 
     async def extract_template(
         self, category: str, sample_articles: list[str], highlight_note: str = ""
@@ -847,9 +1011,15 @@ class OpenAICompatibleLLMClient(LLMClient):
                 data.setdefault("case_preferences", "优先引用一手文档与实测数据")
                 data.setdefault("extraction_rationale", "已完成多篇求同与去内容化骨架抽取。")
                 return data
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("OpenAI extract_template failed (%s); falling back to mock.", exc)
-        return await self._fallback.extract_template(category, sample_articles, highlight_note)
+            raise ValueError("LLM extract_template response missing required fields")
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI extract_template failed (%s); falling back to mock.", exc)
+                return await self._fallback.extract_template(category, sample_articles, highlight_note)
+            logger.error("LLM extract_template failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
 
     async def generate_draft(
         self,
@@ -887,7 +1057,9 @@ class OpenAICompatibleLLMClient(LLMClient):
         }
         try:
             data = await self._call_json(
-                system_prompt, json.dumps(user_payload, ensure_ascii=False)
+                system_prompt,
+                json.dumps(user_payload, ensure_ascii=False),
+                max_tokens=6000,
             )
             if data.get("content_markdown") and data.get("title_options"):
                 data.setdefault("title", data["title_options"][0])
@@ -905,11 +1077,17 @@ class OpenAICompatibleLLMClient(LLMClient):
                         for m in indexed_materials
                     ]
                 return data
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("OpenAI generate_draft failed (%s); falling back to mock.", exc)
-        return await self._fallback.generate_draft(
-            topic, materials, template, personal_viewpoint, instruction
-        )
+            raise ValueError("LLM generate_draft response missing content_markdown or title_options")
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI generate_draft failed (%s); falling back to mock.", exc)
+                return await self._fallback.generate_draft(
+                    topic, materials, template, personal_viewpoint, instruction
+                )
+            logger.error("LLM generate_draft failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
 
     async def trial_preview(
         self,
@@ -942,18 +1120,29 @@ class OpenAICompatibleLLMClient(LLMClient):
             required = {"preview_title", "preview_outline", "preview_opening", "alignment_note"}
             if required.issubset(data.keys()):
                 return data
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("OpenAI trial_preview failed (%s); falling back to mock.", exc)
-        return await self._fallback.trial_preview(template, topic, materials)
+            raise ValueError("LLM trial_preview response missing required fields")
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI trial_preview failed (%s); falling back to mock.", exc)
+                return await self._fallback.trial_preview(template, topic, materials)
+            logger.error("LLM trial_preview failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
 
 
 def get_llm_client() -> LLMClient:
-    """Return the configured LLM client (Mock or OpenAI-compatible with fallback)."""
+    """Return the configured LLM client (Mock or OpenAI-compatible such as DeepSeek)."""
     mode = settings.LLM_MODE.strip().lower()
-    if mode == "openai":
+    if mode in {"openai", "deepseek"}:
+        base_url = settings.LLM_BASE_URL.strip()
+        if mode == "deepseek" and base_url.rstrip("/") == "https://api.openai.com/v1":
+            base_url = "https://api.deepseek.com/v1"
         return OpenAICompatibleLLMClient(
             api_key=settings.LLM_API_KEY,
-            base_url=settings.LLM_BASE_URL,
+            base_url=base_url,
             model=settings.LLM_MODEL,
+            timeout=settings.LLM_TIMEOUT_SECONDS,
+            fallback_to_mock=settings.LLM_FALLBACK_TO_MOCK,
         )
     return MockLLMClient()

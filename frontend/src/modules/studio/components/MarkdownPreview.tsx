@@ -6,6 +6,7 @@ interface MarkdownPreviewProps {
   citations: CitationItem[];
   activeRefIndex: number | null;
   onCitationClick: (refIndex: number) => void;
+  seamless?: boolean;
 }
 
 const INLINE_TOKEN_REGEX =
@@ -204,19 +205,32 @@ export function MarkdownPreview({
   citations,
   activeRefIndex,
   onCitationClick,
+  seamless = false,
 }: MarkdownPreviewProps) {
   const blocks = parseBlocks(markdown);
 
   if (blocks.length === 0) {
     return (
-      <div className="rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#faf8f5] px-6 py-12 text-center text-[14px] font-normal text-[#92918b]">
-        正文暂为空，请切换到「编辑」模式撰写内容，或点击上方「一键生成初稿」。
+      <div
+        className={
+          seamless
+            ? 'px-2 py-12 text-center text-[14px] font-normal text-[#92918b]'
+            : 'rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#faf8f5] px-6 py-12 text-center text-[14px] font-normal text-[#92918b]'
+        }
+      >
+        正文暂为空，请切换到「编辑」或「双栏对照」撰写内容。
       </div>
     );
   }
 
   return (
-    <article className="space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]">
+    <article
+      className={
+        seamless
+          ? 'space-y-4 text-[16px] font-normal leading-[1.7] text-[#27251e]'
+          : 'space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]'
+      }
+    >
       {blocks.map((block, idx) => {
         const key = `blk-${idx}`;
         switch (block.type) {
