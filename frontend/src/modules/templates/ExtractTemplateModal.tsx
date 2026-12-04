@@ -67,22 +67,18 @@ export function ExtractTemplateModal({
 }: ExtractTemplateModalProps) {
   const [step, setStep] = useState<WizardStep>(1);
 
-  // Step 1 state
   const [category, setCategory] = useState<TemplateCategory>('deep_dive');
-  const [samples, setSamples] = useState<string[]>(['', '']);
+  const [samples, setSamples] = useState<string[]>(['']);
   const [highlightNote, setHighlightNote] = useState('');
 
-  // Step 2 state
   const [extracting, setExtracting] = useState(false);
   const [extractResult, setExtractResult] = useState<TemplateExtractResult | null>(null);
 
-  // Step 3 state
   const [calibratedForm, setCalibratedForm] = useState<TemplatePayload>(() =>
     createEmptyTemplatePayload('deep_dive'),
   );
   const [savingDraft, setSavingDraft] = useState(false);
 
-  // Step 4 state
   const [savedTemplate, setSavedTemplate] = useState<Template | null>(null);
   const [trialTopicId, setTrialTopicId] = useState<string>('');
   const [runningTrial, setRunningTrial] = useState(false);
@@ -312,7 +308,7 @@ export function ExtractTemplateModal({
           暂保草稿，稍后启用
         </Button>
         <Button
-          variant="success"
+          variant="primary"
           icon={<CheckCircle2 className="h-4 w-4" />}
           loading={activating}
           disabled={runningTrial || !savedTemplate}
@@ -329,7 +325,7 @@ export function ExtractTemplateModal({
       open={open}
       onClose={onClose}
       size="2xl"
-      title="从爆款图文提炼模板（模板提炼流）"
+      title="从爆款图文提炼模板"
       description="把头部博主爆文或自身高赞好文“去内容化”抽离为可复用结构骨架，完成骨皮分离与试写验证后沉淀进模板库。"
       footer={renderFooter()}
     >
@@ -342,39 +338,35 @@ export function ExtractTemplateModal({
             return (
               <li
                 key={item.step}
-                className={`rounded-xl border px-3 py-2.5 transition-colors ${
+                className={`rounded-[12px] border px-3 py-2.5 transition-colors ${
                   isCurrent
-                    ? 'border-indigo-500 bg-indigo-50/80'
+                    ? 'border-[#016a71] bg-[#fdfbfa]'
                     : isCompleted
-                      ? 'border-emerald-200 bg-emerald-50/60'
-                      : 'border-slate-200 bg-slate-50/60'
+                      ? 'border-[#d1d1cd] bg-[#f4f1ea]'
+                      : 'border-[#e5e3de] bg-[#faf8f5]'
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium ${
                       isCurrent
-                        ? 'bg-indigo-600 text-white'
+                        ? 'bg-[#016a71] text-[#faf8f5]'
                         : isCompleted
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-200 text-slate-600'
+                          ? 'bg-[#27251e] text-[#faf8f5]'
+                          : 'bg-[#f2efe9] text-[#72706b]'
                     }`}
                   >
                     {isCompleted ? '✓' : item.step}
                   </span>
                   <span
-                    className={`text-xs font-semibold ${
-                      isCurrent
-                        ? 'text-indigo-900'
-                        : isCompleted
-                          ? 'text-emerald-900'
-                          : 'text-slate-600'
+                    className={`text-[12px] font-medium ${
+                      isCurrent || isCompleted ? 'text-[#27251e]' : 'text-[#72706b]'
                     }`}
                   >
                     {item.title}
                   </span>
                 </div>
-                <p className="mt-1 pl-7 text-[11px] text-slate-500">{item.subtitle}</p>
+                <p className="mt-1 pl-7 text-[11px] text-[#92918b]">{item.subtitle}</p>
               </li>
             );
           })}
@@ -390,20 +382,20 @@ export function ExtractTemplateModal({
         {step === 1 ? (
           <div className="space-y-5">
             {prefillArticle ? (
-              <NoticeBanner variant="success" title="已承接自「稿件与复盘」的高赞爆文回流">
-                已自动预填已发稿件《<strong>{prefillArticle.title}</strong>
+              <NoticeBanner variant="info" title="已承接自「稿件与复盘」的高赞爆文回流">
+                已自动预填已发稿件《
+                <span className="font-medium text-[#27251e]">{prefillArticle.title}</span>
                 》作为样文 #1。你还可以补充 1–2 篇同结构高赞文合并投喂，让 AI 求同存异抽取更稳健的结构骨架。
               </NoticeBanner>
             ) : (
               <NoticeBanner variant="info" title="提炼建议：多篇求同、去内容化">
-                推荐粘贴 2–3 篇同类型标杆爆文（不做自动爬公众号，手动复制粘贴最稳妥）。AI
-                将自动剥离原文中的具体事件、人名与产品，只保留可复用的标题公式、开头钩子与段落推进逻辑。
+                推荐粘贴 2–3 篇同类型标杆爆文。AI 将自动剥离原文中的具体事件、人名与产品，只保留可复用的标题公式、开头钩子与段落推进逻辑。
               </NoticeBanner>
             )}
 
             {/* 选择目标分类 */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-800">
+              <label className="block text-[12px] font-medium text-[#27251e]">
                 第一步：选定目标骨架分类
               </label>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -414,16 +406,19 @@ export function ExtractTemplateModal({
                       key={opt.value}
                       type="button"
                       onClick={() => setCategory(opt.value)}
-                      className={`rounded-xl border p-3 text-left transition-all ${
+                      className={`rounded-[12px] border p-3 text-left transition-colors ${
                         selected
-                          ? 'border-indigo-500 bg-indigo-50/80 ring-2 ring-indigo-100'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                          ? 'border-[#016a71] bg-[#f4f1ea]'
+                          : 'border-[#e5e3de] bg-[#fdfbfa] hover:border-[#d1d1cd]'
                       }`}
                     >
-                      <div className="text-sm font-semibold text-slate-900">
-                        {opt.numberedLabel}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[14px] font-medium text-[#27251e]">
+                          {opt.numberedLabel}
+                        </span>
+                        {selected ? <Badge variant="teal">已选</Badge> : null}
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-500">{opt.description}</p>
+                      <p className="mt-0.5 text-[12px] text-[#72706b]">{opt.description}</p>
                     </button>
                   );
                 })}
@@ -433,17 +428,17 @@ export function ExtractTemplateModal({
             {/* 粘贴 1–3 篇同类型标杆爆文 */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-800">
+                <label className="text-[12px] font-medium text-[#27251e]">
                   第二步：粘贴 1–3 篇同类型标杆爆文正文（已添加 {samples.length} / 3 篇）
                 </label>
                 {samples.length < 3 ? (
                   <Button
                     size="xs"
-                    variant="secondary"
+                    variant="outline"
                     icon={<Plus className="h-3.5 w-3.5" />}
                     onClick={addSample}
                   >
-                    + 添加第 {samples.length + 1} 篇样文
+                    添加第 {samples.length + 1} 篇样文
                   </Button>
                 ) : null}
               </div>
@@ -452,20 +447,18 @@ export function ExtractTemplateModal({
                 {samples.map((text, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2"
+                    className="space-y-2 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5"
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Badge variant="indigo">样文 #{idx + 1}</Badge>
-                        <span className="text-xs text-slate-500">
-                          {text.trim().length} 字
-                        </span>
+                        <Badge variant="slate">样文 #{idx + 1}</Badge>
+                        <span className="text-[12px] text-[#92918b]">{text.trim().length} 字</span>
                       </div>
                       {samples.length > 1 ? (
                         <button
                           type="button"
                           onClick={() => removeSample(idx)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-[#72706b] hover:bg-[#f7f0eb] hover:text-[#9a3412]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           移除
@@ -477,7 +470,7 @@ export function ExtractTemplateModal({
                       value={text}
                       onChange={(e) => updateSample(idx, e.target.value)}
                       placeholder={`直接粘贴第 ${idx + 1} 篇标杆爆文的标题与完整正文...`}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-3 py-2 text-[14px] leading-[1.55] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
                     />
                   </div>
                 ))}
@@ -486,7 +479,7 @@ export function ExtractTemplateModal({
 
             {/* 可选亮点备注 */}
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-800">
+              <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
                 第三步：一句话“亮点备注”（可选）
               </label>
               <input
@@ -495,7 +488,7 @@ export function ExtractTemplateModal({
                 value={highlightNote}
                 onChange={(e) => setHighlightNote(e.target.value)}
                 placeholder="例如：这篇前 3 句反常识抓手特别强、中段用了“表象 vs 实质”对比清单，希望重点保留"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
               />
             </div>
           </div>
@@ -504,39 +497,39 @@ export function ExtractTemplateModal({
         {/* STEP 2: AI 反向拆解结果展示 */}
         {step === 2 && extractResult ? (
           <div className="space-y-4">
-            {/* 显眼的 AI 拆解依据卡片 */}
-            <div className="rounded-xl border-2 border-indigo-300 bg-gradient-to-br from-indigo-50 via-white to-sky-50/70 p-4 shadow-sm">
+            <div className="rounded-[16px] border border-[#016a71]/40 bg-[#f4f1ea] p-4">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <Sparkles className="h-4 w-4 text-indigo-600" />
-                <h4 className="text-sm font-semibold text-indigo-950">AI 拆解依据（便于人工核对）</h4>
-                <Badge variant="indigo">{getNumberedCategoryLabel(extractResult.category)}</Badge>
+                <Sparkles className="h-4 w-4 text-[#72706b]" />
+                <h4 className="text-[14px] font-medium text-[#27251e]">
+                  AI 拆解依据（便于人工核对）
+                </h4>
+                <Badge variant="teal">{getNumberedCategoryLabel(extractResult.category)}</Badge>
               </div>
-              <p className="text-sm leading-relaxed text-indigo-950/90">
+              <p className="text-[14px] leading-[1.55] text-[#27251e]">
                 {extractResult.extraction_rationale}
               </p>
             </div>
 
-            {/* 抽取的结构骨架总览 */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="space-y-4 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-5 shadow-subtle">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] pb-3">
                 <div>
-                  <span className="text-xs text-slate-400">建议模板名称</span>
-                  <h4 className="text-base font-semibold text-slate-900">
+                  <span className="text-[11px] text-[#92918b]">建议模板名称</span>
+                  <h4 className="text-[16px] font-medium text-[#27251e]">
                     {extractResult.suggested_name}
                   </h4>
                 </div>
-                <Badge variant="emerald">已完成去内容化抽离</Badge>
+                <Badge variant="slate">已完成去内容化抽离</Badge>
               </div>
 
               <div>
-                <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                <p className="mb-1.5 text-[12px] font-medium text-[#27251e]">
                   标题公式（{extractResult.title_formulas.length} 条）
                 </p>
-                <ul className="space-y-1.5 text-sm text-slate-800">
+                <ul className="space-y-1.5 text-[13px] text-[#27251e]">
                   {extractResult.title_formulas.map((formula, idx) => (
                     <li
                       key={idx}
-                      className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800"
+                      className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-2 text-[12px]"
                     >
                       {idx + 1}. {formula}
                     </li>
@@ -544,36 +537,38 @@ export function ExtractTemplateModal({
                 </ul>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-800">开头钩子</span>
-                  <Badge variant="sky">{extractResult.opening_hook.hook_type}</Badge>
+                  <span className="text-[12px] font-medium text-[#27251e]">开头钩子</span>
+                  <Badge variant="slate">{extractResult.opening_hook.hook_type}</Badge>
                   <Badge variant="slate">
                     建议约 {extractResult.opening_hook.suggested_words} 字
                   </Badge>
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                <p className="mt-1.5 text-[12px] leading-[1.5] text-[#72706b]">
                   {extractResult.opening_hook.writing_instruction}
                 </p>
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-slate-700">
+                <p className="text-[12px] font-medium text-[#27251e]">
                   抽离出的正文论点位（{extractResult.argument_slots.length} 段推进逻辑）
                 </p>
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                   {extractResult.argument_slots.map((slot, idx) => (
                     <div
                       key={idx}
-                      className="rounded-lg border border-slate-200 bg-white p-3 space-y-1"
+                      className="space-y-1 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3"
                     >
-                      <div className="text-xs font-semibold text-indigo-700">{slot.slot_name}</div>
-                      <p className="text-xs text-slate-700">
-                        <strong className="font-medium text-slate-900">推进逻辑：</strong>
+                      <div className="text-[12px] font-medium text-[#27251e]">
+                        {slot.slot_name}
+                      </div>
+                      <p className="text-[12px] text-[#72706b]">
+                        <span className="font-medium text-[#27251e]">推进逻辑：</span>
                         {slot.progression_logic}
                       </p>
-                      <p className="text-xs text-slate-500">
-                        <strong className="font-medium text-slate-700">写法指令：</strong>
+                      <p className="text-[12px] text-[#72706b]">
+                        <span className="font-medium text-[#27251e]">写法指令：</span>
                         {slot.writing_guidance}
                       </p>
                     </div>
@@ -581,18 +576,16 @@ export function ExtractTemplateModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 text-xs md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 border-t border-[#e5e3de] pt-3 text-[12px] md:grid-cols-2">
                 <div>
-                  <span className="font-semibold text-slate-700">案例位 / 引用规则：</span>
-                  <p className="mt-1 leading-relaxed text-slate-600">
+                  <span className="font-medium text-[#27251e]">案例位 / 引用规则：</span>
+                  <p className="mt-1 leading-[1.5] text-[#72706b]">
                     {extractResult.case_citation_rules}
                   </p>
                 </div>
                 <div>
-                  <span className="font-semibold text-slate-700">结尾动作：</span>
-                  <p className="mt-1 leading-relaxed text-slate-600">
-                    {extractResult.ending_action}
-                  </p>
+                  <span className="font-medium text-[#27251e]">结尾动作：</span>
+                  <p className="mt-1 leading-[1.5] text-[#72706b]">{extractResult.ending_action}</p>
                 </div>
               </div>
             </div>
@@ -603,8 +596,8 @@ export function ExtractTemplateModal({
         {step === 3 ? (
           <div className="space-y-4">
             {extractResult?.extraction_rationale ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
-                <span className="font-semibold text-indigo-700">AI 拆解依据参考：</span>
+              <div className="rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea] px-4 py-3 text-[12px] text-[#72706b]">
+                <span className="font-medium text-[#27251e]">AI 拆解依据参考：</span>
                 {extractResult.extraction_rationale}
               </div>
             ) : null}
@@ -622,20 +615,19 @@ export function ExtractTemplateModal({
         {step === 4 && savedTemplate ? (
           <div className="space-y-4">
             <NoticeBanner variant="success" title="模板已保存为「草稿待验证」">
-              模板「<strong>{savedTemplate.name}</strong>
-              」已入库，目前处于草稿态（暂不会出现在成稿工作台下拉列表中）。请选 1
-              条历史话题试写预览，确认不跑偏后再一键「切换为启用」。
+              模板「<span className="font-medium text-[#27251e]">{savedTemplate.name}</span>
+              」已入库，目前处于草稿态。请选 1 条历史话题试写预览，确认不跑偏后再一键「切换为启用」。
             </NoticeBanner>
 
-            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-end">
+            <div className="flex flex-col gap-3 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-4 sm:flex-row sm:items-end">
               <div className="flex-1">
-                <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
                   选择 1 条历史 / 今日话题试生成预览
                 </label>
                 <select
                   value={trialTopicId}
                   onChange={(e) => setTrialTopicId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-3 py-2 text-[14px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
                 >
                   {topics.length === 0 ? (
                     <option value="">暂无可选话题</option>
@@ -661,28 +653,28 @@ export function ExtractTemplateModal({
 
             {trialPreview ? (
               <div className="space-y-4">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs leading-relaxed text-emerald-900">
-                  <strong className="font-semibold">对齐检查结论：</strong>
-                  {trialPreview.alignment_note}
+                <div className="rounded-[12px] border border-[#d1d1cd] bg-[#f4f1ea] p-4 text-[12px] leading-[1.55] text-[#27251e]">
+                  <span className="font-medium">对齐检查结论：</span>
+                  <span className="text-[#72706b]">{trialPreview.alignment_note}</span>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="space-y-4 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-5 shadow-subtle">
                   <div>
-                    <span className="text-xs text-slate-400">试写标题</span>
-                    <h4 className="mt-1 text-base font-semibold text-slate-900">
+                    <span className="text-[11px] text-[#92918b]">试写标题</span>
+                    <h4 className="mt-1 text-[16px] font-medium text-[#27251e]">
                       {trialPreview.preview_title}
                     </h4>
                   </div>
 
-                  <div className="border-t border-slate-100 pt-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <ListChecks className="h-4 w-4 text-indigo-600" />
+                  <div className="border-t border-[#e5e3de] pt-3">
+                    <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+                      <ListChecks className="h-4 w-4 text-[#72706b]" />
                       试写结构大纲
                     </div>
-                    <ol className="space-y-1.5 text-sm text-slate-700">
+                    <ol className="space-y-1.5 text-[14px] text-[#27251e]">
                       {trialPreview.preview_outline.map((item, idx) => (
                         <li key={idx} className="flex items-start gap-2">
-                          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700">
+                          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#f2efe9] text-[11px] font-medium text-[#72706b]">
                             {idx + 1}
                           </span>
                           <span>{item}</span>
@@ -691,24 +683,24 @@ export function ExtractTemplateModal({
                     </ol>
                   </div>
 
-                  <div className="border-t border-slate-100 pt-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <FileText className="h-4 w-4 text-indigo-600" />
+                  <div className="border-t border-[#e5e3de] pt-3">
+                    <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+                      <FileText className="h-4 w-4 text-[#72706b]" />
                       试写开头预览
                     </div>
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                    <div className="whitespace-pre-wrap rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-4 text-[14px] leading-[1.6] text-[#27251e]">
                       {trialPreview.preview_opening}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-9 text-center">
-                <FlaskConical className="mb-2 h-7 w-7 text-slate-400" />
-                <p className="text-sm font-medium text-slate-700">
+              <div className="flex flex-col items-center justify-center rounded-[16px] border border-dashed border-[#d1d1cd] bg-[#fdfbfa] px-6 py-9 text-center">
+                <FlaskConical className="mb-2 h-7 w-7 text-[#92918b]" />
+                <p className="text-[14px] font-medium text-[#27251e]">
                   点击上方「开始试写预览」验证模板效果
                 </p>
-                <p className="mt-1 max-w-md text-xs text-slate-500">
+                <p className="mt-1 max-w-md text-[12px] text-[#72706b]">
                   验证生成的标题公式、段落大纲与开头钩子是否贴合本 IP
                   风格，确认无误后点击右下角「切换为启用」立即上线。
                 </p>

@@ -1,63 +1,93 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
-  CalendarDays,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowRight,
+  FileEdit,
   GitMerge,
-  PlusCircle,
+  RefreshCw,
   Sparkles,
   X,
 } from 'lucide-react';
 import {
-  Badge,
   Button,
   Card,
   EmptyState,
   NoticeBanner,
-  PageHeader,
+  PillChip,
+  SectionLabel,
 } from '@/shared/components/ui';
 import type {
+  Article,
   ManualTopicPayload,
   Template,
   TopicBriefing,
-  TopicStatus,
 } from '@/shared/types';
 import {
-  clusterTodayTopics,
   createManualTopic,
+  fetchLatestDraft,
   listActiveTemplates,
   listTopics,
   mergeTopics,
+  submitHeroInput,
+  syncDueAndCluster,
   updateTopic,
+  type HeroSubmitMode,
   type TopicMergePayload,
   type TopicUpdatePayload,
 } from './api';
 import { ManualTopicModal } from './ManualTopicModal';
 import { MergeTopicsModal } from './MergeTopicsModal';
 import { TopicCard } from './TopicCard';
-import { getStatusFilterOptions } from './utils';
+import {
+  formatChineseToday,
+  getDeskFilterOptions,
+  isWritableStatus,
+  matchesDeskFilter,
+  type TopicDeskFilter,
+} from './utils';
 
 interface FeedbackState {
   variant: 'info' | 'success' | 'warning' | 'error';
   title?: string;
   message: string;
+  linkToSources?: boolean;
 }
 
 export function TopicsPage() {
   const navigate = useNavigate();
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [topics, setTopics] = useState<TopicBriefing[]>([]);
   const [activeTemplates, setActiveTemplates] = useState<Template[]>([]);
-  const [statusFilter, setStatusFilter] = useState<TopicStatus | 'all'>('all');
+  const [latestDraft, setLatestDraft] = useState<Article | null>(null);
+  const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
   const [loading, setLoading] = useState(true);
   const [isMockMode, setIsMockMode] = useState(false);
 
-  const [clustering, setClustering] = useState(false);
+  // Hero quick-start input state
+  const [heroText, setHeroText] = useState('');
+  const [heroMode, setHeroMode] = useState<HeroSubmitMode>('studio');
+  const [heroTemplateId, setHeroTemplateId] = useState<string>('');
+  const [submittingHero, setSubmittingHero] = useState(false);
+
+  // Actions state
+  const [syncingCluster, setSyncingCluster] = useState(false);
   const [busyTopicId, setBusyTopicId] = useState<number | null>(null);
 
+  // Merge mode state (hidden by default so cards stay airy)
+  const [mergeMode, setMergeMode] = useState(false);
   const [selectedForMerge, setSelectedForMerge] = useState<number[]>([]);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [merging, setMerging] = useState(false);
 
+  // Optional full manual modal
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'stay' | 'studio' | null>(null);
 
@@ -66,20 +96,22 @@ export function TopicsPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [topicsRes, templatesRes] = await Promise.all([
+      const [topicsRes, templatesRes, draftRes] = await Promise.all([
         listTopics(),
         listActiveTemplates(),
+        fetchLatestDraft(),
       ]);
       setTopics(topicsRes.data);
       setActiveTemplates(templatesRes.data);
+      setLatestDraft(draftRes.data);
       if (topicsRes.fromMock || templatesRes.fromMock) {
         setIsMockMode(true);
       }
     } catch (err) {
       setFeedback({
         variant: 'error',
-        title: '加载今日可写清单失败',
-        message: err instanceof Error ? err.message : '请检查后端服务状态',
+        title: '读取今日选题失败',
+        message: err instanceof Error ? err.message : '请确认本地服务正常运行',
       });
     } finally {
       setLoading(false);
@@ -90,32 +122,47 @@ export function TopicsPage() {
     void loadAll();
   }, [loadAll]);
 
-  const statusCounts = useMemo(() => {
-    const counts: Record<TopicStatus | 'all', number> = {
-      all: topics.length,
-      pending: 0,
+  // Auto-grow Hero textarea smoothly
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [heroText]);
+
+  const filterCounts = useMemo(() => {
+    const counts: Record<TopicDeskFilter, number> = {
+      writable: 0,
       starred: 0,
-      selected: 0,
       drafted: 0,
       ignored: 0,
+      all: topics.length,
     };
     for (const item of topics) {
-      counts[item.status] += 1;
+      if (isWritableStatus(item.status)) counts.writable += 1;
+      if (item.status === 'starred') counts.starred += 1;
+      if (item.status === 'drafted') counts.drafted += 1;
+      if (item.status === 'ignored') counts.ignored += 1;
     }
     return counts;
   }, [topics]);
 
   const filteredTopics = useMemo(() => {
-    const list =
-      statusFilter === 'all'
-        ? topics
-        : topics.filter((item) => item.status === statusFilter);
-    return [...list].sort((a, b) => {
-      if (a.status === 'ignored' && b.status !== 'ignored') return 1;
-      if (b.status === 'ignored' && a.status !== 'ignored') return -1;
-      return b.heat_score - a.heat_score || b.id - a.id;
-    });
-  }, [topics, statusFilter]);
+    return topics
+      .filter((item) => matchesDeskFilter(item, deskFilter))
+      .sort((a, b) => {
+        if (a.status === 'ignored' && b.status !== 'ignored') return 1;
+        if (b.status === 'ignored' && a.status !== 'ignored') return -1;
+        return b.heat_score - a.heat_score || b.id - a.id;
+      });
+  }, [topics, deskFilter]);
+
+  const topRecommendedId = useMemo(() => {
+    const activeCandidates = topics
+      .filter((item) => isWritableStatus(item.status))
+      .sort((a, b) => b.heat_score - a.heat_score || b.id - a.id);
+    return activeCandidates[0]?.id ?? null;
+  }, [topics]);
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
@@ -125,26 +172,72 @@ export function TopicsPage() {
     return [first, second];
   }, [selectedForMerge, topics]);
 
-  const handleClusterToday = async () => {
-    setClustering(true);
+  const handleHeroSubmit = async () => {
+    const trimmed = heroText.trim();
+    if (!trimmed || submittingHero) return;
+
+    setSubmittingHero(true);
+    setFeedback(null);
     try {
-      const res = await clusterTodayTopics();
+      const res = await submitHeroInput({
+        text: trimmed,
+        mode: heroMode,
+        recommendedTemplateId: heroTemplateId ? Number(heroTemplateId) : null,
+      });
       if (res.fromMock) setIsMockMode(true);
-      await loadAll();
-      setStatusFilter('all');
+      setHeroText('');
+
+      if (res.mode === 'studio' && res.createdTopicId !== null) {
+        navigate(`/studio?topicId=${res.createdTopicId}`);
+        return;
+      }
+
       setFeedback({
         variant: 'success',
-        title: 'AI 聚类与规则打分完成',
-        message: `基于近 24–48 小时原始素材新生成 ${res.data.length} 条选题简报，已按热度、时效与 IP 相关度排序。`,
+        title: res.wasUrl ? '网页链接已存入素材库' : '灵感已存入素材库',
+        message: `已保存「${res.title}」，随时可在订阅与素材中查看或参与聚类。`,
+        linkToSources: true,
       });
     } catch (err) {
       setFeedback({
         variant: 'error',
-        title: 'AI 聚类生成失败',
-        message: err instanceof Error ? err.message : '聚类过程出现异常，请稍后重试',
+        title: '快捷提交失败',
+        message: err instanceof Error ? err.message : '请稍后重试，或点击「详细录入」补充内容',
       });
     } finally {
-      setClustering(false);
+      setSubmittingHero(false);
+    }
+  };
+
+  const handleHeroKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void handleHeroSubmit();
+    }
+  };
+
+  const handleSyncAndCluster = async () => {
+    setSyncingCluster(true);
+    try {
+      const res = await syncDueAndCluster();
+      if (res.fromMock) setIsMockMode(true);
+      await loadAll();
+      setDeskFilter('writable');
+      const syncHint =
+        res.fetchedInserted > 0 ? `先同步了 ${res.fetchedInserted} 条新素材，` : '';
+      setFeedback({
+        variant: 'success',
+        title: '今日选题已更新',
+        message: `${syncHint}为你整理出 ${res.topics.length} 条新选题建议，按热度与相关度排好序。`,
+      });
+    } catch (err) {
+      setFeedback({
+        variant: 'error',
+        title: '同步更新失败',
+        message: err instanceof Error ? err.message : '更新选题过程中出现异常，请稍后重试',
+      });
+    } finally {
+      setSyncingCluster(false);
     }
   };
 
@@ -167,14 +260,21 @@ export function TopicsPage() {
     }
   };
 
+  const handleToggleMergeMode = () => {
+    setMergeMode((prev) => {
+      if (prev) {
+        setSelectedForMerge([]);
+      }
+      return !prev;
+    });
+  };
+
   const handleToggleMergeSelect = (topicId: number) => {
     setSelectedForMerge((prev) => {
       if (prev.includes(topicId)) {
         return prev.filter((id) => id !== topicId);
       }
-      if (prev.length >= 2) {
-        return prev;
-      }
+      if (prev.length >= 2) return prev;
       return [...prev, topicId];
     });
   };
@@ -186,11 +286,12 @@ export function TopicsPage() {
       if (res.fromMock) setIsMockMode(true);
       setMergeModalOpen(false);
       setSelectedForMerge([]);
+      setMergeMode(false);
       await loadAll();
       setFeedback({
         variant: 'success',
-        title: '简报合并成功',
-        message: `已将两条简报合并为「${res.data.title}」，关联原始素材已自动去重汇总。`,
+        title: '选题已合并',
+        message: `已合并为「${res.data.title}」，双方原始素材已自动去重汇总。`,
       });
     } finally {
       setMerging(false);
@@ -210,11 +311,11 @@ export function TopicsPage() {
         return;
       }
 
-      setStatusFilter('all');
+      setDeskFilter('writable');
       setFeedback({
         variant: 'success',
-        title: '插队选题已创建',
-        message: `「${res.data.title}」已置顶至今日可写清单，随时可点击「去写稿」进入工作台。`,
+        title: '新选题已加入清单',
+        message: `「${res.data.title}」已置顶至今日可写列表。`,
       });
     } finally {
       setManualSubmittingMode(null);
@@ -225,182 +326,267 @@ export function TopicsPage() {
     navigate(`/studio?topicId=${topicId}`);
   };
 
-  const todayDisplay = new Date().toISOString().slice(0, 10);
-  const filterOptions = getStatusFilterOptions();
+  const filterOptions = getDeskFilterOptions();
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        step="02 · 整理层（每日首屏）"
-        title="今日可写清单"
-        description="每天打开中台的第一屏，解决“今天写什么”。对近 24–48 小时入库素材执行 AI 聚类与规则打分，筛选 3–5 条高价值简报直达写稿。"
-        badge={
-          <Badge variant="indigo">
-            <CalendarDays className="h-3 w-3" />
-            {todayDisplay}
-          </Badge>
-        }
-        actions={
-          <>
-            <Button
-              variant="outline"
-              icon={<PlusCircle className="h-4 w-4" />}
-              onClick={() => setManualModalOpen(true)}
-            >
-              手动新建选题（插队旁路）
-            </Button>
-            <Button
-              variant="primary"
-              icon={<Sparkles className="h-4 w-4" />}
-              loading={clustering}
-              onClick={() => void handleClusterToday()}
-            >
-              AI 聚类生成今日清单
-            </Button>
-          </>
-        }
-      />
+    <div className="space-y-8">
+      {/* 顶部安静的书桌问候与 Hero 快捷输入区 */}
+      <section className="mx-auto max-w-[760px] space-y-5 pt-2">
+        <div className="space-y-1.5 text-center">
+          <h1 className="text-[22px] font-medium leading-[1.35] text-[#27251e]">
+            今天写点什么？
+          </h1>
+          <p className="text-[14px] font-normal leading-[1.5] text-[#72706b]">
+            {formatChineseToday()} · 已为你整理今日精选选题，点选一张即可进入写作台，或在下方随手贴入灵感与链接。
+          </p>
+        </div>
 
-      {isMockMode ? (
-        <NoticeBanner variant="info" title="当前处于本地演示数据模式">
-          已加载内置今日简报与关联原始素材，完整支持 AI 聚类、标星/忽略、inline 微调、两两合并以及插队新建选题直达工作台。
-        </NoticeBanner>
-      ) : null}
+        {/* Hero 快捷输入盒（Perplexity 风格中心焦点） */}
+        <div className="cf-hero-glow rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] p-4 shadow-subtle transition-all">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={heroText}
+            disabled={submittingHero}
+            onChange={(e) => setHeroText(e.target.value)}
+            onKeyDown={handleHeroKeyDown}
+            placeholder="粘贴网页链接、突发热点，或直接写下一句今天想聊的想法…"
+            className="w-full resize-none bg-transparent text-[16px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#72706b] focus:outline-none disabled:opacity-60"
+          />
 
+          <div className="mt-3 flex flex-col gap-3 border-t border-[#e5e3de] pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <PillChip
+                active={heroMode === 'studio'}
+                onClick={() => setHeroMode('studio')}
+                className="px-3 py-1 text-[12px]"
+              >
+                直接建题去写稿
+              </PillChip>
+              <PillChip
+                active={heroMode === 'pool'}
+                onClick={() => setHeroMode('pool')}
+                className="px-3 py-1 text-[12px]"
+              >
+                仅存素材库
+              </PillChip>
+
+              {heroMode === 'studio' ? (
+                <select
+                  aria-label="选择写作模板"
+                  value={heroTemplateId}
+                  onChange={(e) => setHeroTemplateId(e.target.value)}
+                  className="max-w-[180px] truncate rounded-[6px] border border-[#d1d1cd] bg-transparent px-2 py-1 text-[12px] text-[#72706b] focus:border-[#016a71] focus:text-[#27251e] focus:outline-none"
+                >
+                  <option value="">AI 自动推荐模板</option>
+                  {activeTemplates.map((tpl) => (
+                    <option key={tpl.id} value={String(tpl.id)}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => setManualModalOpen(true)}
+                className="text-[12px] text-[#92918b] underline-offset-2 transition-colors hover:text-[#27251e] hover:underline"
+              >
+                详细录入
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <span className="hidden text-[11px] text-[#92918b] sm:inline">
+                Enter 提交 · Shift+Enter 换行
+              </span>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={submittingHero}
+                disabled={!heroText.trim()}
+                onClick={() => void handleHeroSubmit()}
+              >
+                <span>{heroMode === 'studio' ? '开始写稿' : '存入素材'}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* 未完成草稿续写轻提示 */}
+        {latestDraft ? (
+          <div className="flex justify-center">
+            <Link
+              to={`/studio?articleId=${latestDraft.id}`}
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[13px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
+            >
+              <FileEdit className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
+              <span className="truncate">继续上次草稿：《{latestDraft.title}》</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+            </Link>
+          </div>
+        ) : null}
+      </section>
+
+      {/* 克制的状态反馈提示 */}
       {feedback ? (
         <NoticeBanner
           variant={feedback.variant}
           title={feedback.title}
           onDismiss={() => setFeedback(null)}
+          action={
+            feedback.linkToSources ? (
+              <Link
+                to="/sources"
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[#d1d1cd] px-2.5 py-1 text-[12px] text-[#27251e] hover:bg-[#f2efe9]"
+              >
+                前往素材池
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            ) : undefined
+          }
         >
           {feedback.message}
         </NoticeBanner>
       ) : null}
 
-      {/* 状态筛选条 + 合并模式动作区 */}
-      <Card padding="sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filterOptions.map((opt) => {
-              const active = statusFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setStatusFilter(opt.value)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
-                      active ? 'bg-indigo-500 text-white' : 'bg-white text-slate-500'
-                    }`}
-                  >
-                    {statusCounts[opt.value]}
-                  </span>
-                </button>
-              );
-            })}
+      {isMockMode && !feedback ? (
+        <p className="text-center text-[12px] text-[#92918b]">
+          当前正在使用内置示例数据预览，连接本地服务后将自动同步真实订阅源与草稿。
+        </p>
+      ) : null}
+
+      {/* 今日推荐选题区：筛选条 + 2 列柔纸建议卡片 */}
+      <section className="space-y-4">
+        <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <SectionLabel className="mr-1">今日可写选题</SectionLabel>
+            {filterOptions.map((opt) => (
+              <PillChip
+                key={opt.value}
+                active={deskFilter === opt.value}
+                count={filterCounts[opt.value]}
+                onClick={() => setDeskFilter(opt.value)}
+                className="px-3 py-1 text-[13px]"
+              >
+                {opt.label}
+              </PillChip>
+            ))}
           </div>
 
-          {/* 合并模式指示器 */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 lg:border-t-0 lg:pt-0">
-            <span className="text-xs text-slate-500">
-              {selectedForMerge.length === 0
-                ? '勾选任意 2 条简报即可合并'
-                : `已勾选 ${selectedForMerge.length} / 2 条待合并`}
-            </span>
-            {selectedForMerge.length > 0 ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon={<X className="h-3.5 w-3.5" />}
-                onClick={() => setSelectedForMerge([])}
-              >
-                清空勾选
-              </Button>
-            ) : null}
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              variant={selectedForMerge.length === 2 ? 'primary' : 'outline'}
-              icon={<GitMerge className="h-3.5 w-3.5" />}
-              disabled={selectedForMerge.length !== 2}
-              onClick={() => setMergeModalOpen(true)}
+              variant="outline"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              loading={syncingCluster}
+              onClick={() => void handleSyncAndCluster()}
             >
-              合并所选简报 ({selectedForMerge.length}/2)
+              同步并更新选题
+            </Button>
+
+            <Button
+              size="sm"
+              variant={mergeMode ? 'secondary' : 'outline'}
+              icon={<GitMerge className="h-3.5 w-3.5" />}
+              onClick={handleToggleMergeMode}
+            >
+              {mergeMode ? '退出合并' : '合并选题'}
             </Button>
           </div>
         </div>
-      </Card>
 
-      {/* 简报卡片列表 */}
-      {loading ? (
-        <Card padding="lg">
-          <div className="py-12 text-center text-sm text-slate-500">正在加载今日可写清单...</div>
-        </Card>
-      ) : filteredTopics.length === 0 ? (
-        <EmptyState
-          icon={<Sparkles className="h-5 w-5" />}
-          title={
-            statusFilter === 'all' ? '今天还没有生成的选题简报' : '当前状态筛选下暂无简报'
-          }
-          description={
-            statusFilter === 'all'
-              ? '点击「AI 聚类生成今日清单」从近 48 小时素材中提炼 3–5 条高分简报，或通过「手动新建选题」快速插队突发热点。'
-              : '可以切换回「全部简报」查看其他状态的选题。'
-          }
-          action={
-            statusFilter === 'all' ? (
-              <div className="flex flex-wrap items-center justify-center gap-2">
+        {/* 合并模式浮动提示条（仅开启合并模式时出现） */}
+        {mergeMode ? (
+          <Card padding="sm" className="border-[#d1d1cd] bg-[#f4f1ea]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#72706b]">
+              <span>
+                已勾选 <span className="font-medium text-[#27251e]">{selectedForMerge.length}</span>{' '}
+                / 2 条选题，选满两条即可合并双方原始素材。
+              </span>
+              <div className="flex items-center gap-2">
+                {selectedForMerge.length > 0 ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={<X className="h-3.5 w-3.5" />}
+                    onClick={() => setSelectedForMerge([])}
+                  >
+                    清空选择
+                  </Button>
+                ) : null}
                 <Button
+                  size="sm"
                   variant="primary"
-                  icon={<Sparkles className="h-4 w-4" />}
-                  loading={clustering}
-                  onClick={() => void handleClusterToday()}
+                  icon={<GitMerge className="h-3.5 w-3.5" />}
+                  disabled={selectedForMerge.length !== 2}
+                  onClick={() => setMergeModalOpen(true)}
                 >
-                  AI 聚类生成今日清单
-                </Button>
-                <Button
-                  variant="outline"
-                  icon={<PlusCircle className="h-4 w-4" />}
-                  onClick={() => setManualModalOpen(true)}
-                >
-                  手动新建选题
+                  合并所选 ({selectedForMerge.length}/2)
                 </Button>
               </div>
-            ) : (
-              <Button variant="outline" onClick={() => setStatusFilter('all')}>
-                查看全部简报
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <div className="space-y-4">
-          {filteredTopics.map((topic, index) => {
-            const isSelected = selectedForMerge.includes(topic.id);
-            const mergeDisabled =
-              (!isSelected && selectedForMerge.length >= 2) || topic.status === 'ignored';
-            return (
-              <TopicCard
-                key={topic.id}
-                topic={topic}
-                rankIndex={index}
-                mergeSelected={isSelected}
-                mergeDisabled={mergeDisabled}
-                busy={busyTopicId === topic.id}
-                onToggleMergeSelect={handleToggleMergeSelect}
-                onQuickUpdate={handleQuickUpdate}
-                onGoStudio={handleGoStudio}
-              />
-            );
-          })}
-        </div>
-      )}
+            </div>
+          </Card>
+        ) : null}
+
+        {/* 2 列 Soft Paper 建议卡片网格 */}
+        {loading ? (
+          <Card padding="lg">
+            <div className="py-12 text-center text-[14px] text-[#72706b]">
+              正在整理今日选题…
+            </div>
+          </Card>
+        ) : filteredTopics.length === 0 ? (
+          <EmptyState
+            icon={<Sparkles className="h-5 w-5" />}
+            title={deskFilter === 'writable' ? '今日还没有待写选题' : '当前分类下暂无选题'}
+            description={
+              deskFilter === 'writable'
+                ? '你可以点击「同步并更新选题」从最新素材中生成建议，或直接在上方输入框粘贴链接与灵感开写。'
+                : '可以切回「今日可写」或「全部」查看其他选题。'
+            }
+            action={
+              deskFilter === 'writable' ? (
+                <Button
+                  variant="primary"
+                  icon={<RefreshCw className="h-4 w-4" />}
+                  loading={syncingCluster}
+                  onClick={() => void handleSyncAndCluster()}
+                >
+                  同步并更新选题
+                </Button>
+              ) : (
+                <Button variant="outline" onClick={() => setDeskFilter('all')}>
+                  查看全部选题
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {filteredTopics.map((topic) => {
+              const isSelected = selectedForMerge.includes(topic.id);
+              const mergeDisabled =
+                (!isSelected && selectedForMerge.length >= 2) || topic.status === 'ignored';
+              return (
+                <TopicCard
+                  key={topic.id}
+                  topic={topic}
+                  isTopRecommended={topic.id === topRecommendedId}
+                  mergeMode={mergeMode}
+                  mergeSelected={isSelected}
+                  mergeDisabled={mergeDisabled}
+                  busy={busyTopicId === topic.id}
+                  onToggleMergeSelect={handleToggleMergeSelect}
+                  onQuickUpdate={handleQuickUpdate}
+                  onGoStudio={handleGoStudio}
+                />
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <ManualTopicModal
         open={manualModalOpen}

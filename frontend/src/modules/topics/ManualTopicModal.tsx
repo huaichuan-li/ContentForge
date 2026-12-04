@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, PlusCircle, Zap } from 'lucide-react';
+import { ArrowRight, PlusCircle } from 'lucide-react';
 import { Button, Modal, NoticeBanner } from '@/shared/components/ui';
 import type { ManualTopicPayload, Template } from '@/shared/types';
 import { TEMPLATE_CATEGORY_LABELS } from '@/shared/types';
@@ -88,8 +88,8 @@ export function ManualTopicModal({
       open={open}
       onClose={onClose}
       size="lg"
-      title="手动新建选题（插队旁路）"
-      description="面对突发热点或临时灵感，跳过 RSS 采集与定时聚类，直接粘贴链接或素材建题并进入成稿工作台。"
+      title="详细录入选题"
+      description="自定义选题标题、原始链接、素材摘录与推荐模板，创建后可直接进入写作工作台。"
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={isBusy}>
@@ -117,10 +117,6 @@ export function ManualTopicModal({
       }
     >
       <div className="space-y-4">
-        <NoticeBanner variant="info" title="插队旁路说明">
-          系统会自动为该选题创建 1 条关联原始素材，并将其状态标记为「已选定」，确保进入成稿工作台时依然满足「素材溯源」硬约束。
-        </NoticeBanner>
-
         {errorMsg ? (
           <NoticeBanner variant="error" onDismiss={() => setErrorMsg(null)}>
             {errorMsg}
@@ -128,21 +124,21 @@ export function ManualTopicModal({
         ) : null}
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-slate-700">
-            选题名称 / 热点事件标题 <span className="text-rose-500">*</span>
+          <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+            选题名称 / 热点事件标题 <span className="text-[#9a3412]">*</span>
           </label>
           <input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="例如：某大模型刚开源全新推理架构，实测成本直降 70%"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
           />
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
               原文链接 URL（推荐填写）
             </label>
             <input
@@ -150,12 +146,12 @@ export function ManualTopicModal({
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
               预选写作模板（可选）
             </label>
             <select
@@ -164,7 +160,7 @@ export function ManualTopicModal({
                 hasInitializedTemplateRef.current = true;
                 setRecommendedTemplateId(e.target.value);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
             >
               <option value="">暂不指定，进入工作台再选</option>
               {activeTemplates.map((tpl) => (
@@ -177,25 +173,22 @@ export function ManualTopicModal({
         </div>
 
         <div>
-          <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700">
+          <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-[#27251e]">
             <span>原始素材正文 / 关键事实摘录</span>
-            <span className="inline-flex items-center gap-1 font-normal text-slate-400">
-              <Zap className="h-3 w-3 text-amber-500" />
-              {content.trim().length} 字
-            </span>
+            <span className="font-normal text-[#92918b]">{content.trim().length} 字</span>
           </label>
           <textarea
             rows={5}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder="粘贴新闻原文、官方公告要点、群聊核心结论或自己的一手实测记录..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2.5 text-[14px] leading-[1.5] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
           />
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
               一句话摘要（可选）
             </label>
             <input
@@ -203,19 +196,19 @@ export function ManualTopicModal({
               value={oneLineSummary}
               onChange={(e) => setOneLineSummary(e.target.value)}
               placeholder="留空将自动从正文提炼"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
               为什么值得写（可选）
             </label>
             <input
               type="text"
               value={whyWorthWriting}
               onChange={(e) => setWhyWorthWriting(e.target.value)}
-              placeholder="例如：切中本 IP 核心受众痛点，适合做快讯速评"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              placeholder="例如：切中核心受众痛点，适合做快讯速评"
+              className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
             />
           </div>
         </div>

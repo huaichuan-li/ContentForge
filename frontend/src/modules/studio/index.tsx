@@ -2,19 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  Compass,
   FileText,
-  Lightbulb,
   Loader2,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {
-  Badge,
   Button,
   Card,
   NoticeBanner,
   PageHeader,
+  SectionLabel,
 } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
@@ -150,7 +147,7 @@ export function StudioPage() {
         applyArticleToEditor(ctx.article);
       } catch (err) {
         const msg =
-          err instanceof Error ? err.message : '加载成稿工作台上下文失败';
+          err instanceof Error ? err.message : '加载写作工作台上下文失败';
         setFeedback({ variant: 'error', message: msg });
       } finally {
         setLoading(false);
@@ -207,21 +204,21 @@ export function StudioPage() {
     if (!topic) {
       setFeedback({
         variant: 'warning',
-        message: '请先选择一个今日话题，或从「今日可写清单」点击「去写稿」进入。',
+        message: '请先选择一个选题，或从「今日选题」进入写作。',
       });
       return;
     }
     if (!selectedTemplateId) {
       setFeedback({
         variant: 'warning',
-        message: '当前没有处于「启用」状态的模板，请先到模板库启用至少一个模板。',
+        message: '当前没有处于「启用」状态的模板，请先在「写作模板」中启用至少一套模板。',
       });
       return;
     }
     if (selectedMaterialIds.length === 0) {
       setFeedback({
         variant: 'warning',
-        message: '硬约束要求「素材负责事实，严禁纯编」，请至少勾选 1 条原始素材再生成初稿。',
+        message: '请至少勾选 1 条参考素材再起草初稿（模板负责结构 · 素材负责事实）。',
       });
       return;
     }
@@ -246,7 +243,7 @@ export function StudioPage() {
       applyArticleToEditor(res.data);
       setFeedback({
         variant: 'success',
-        message: `初稿已生成（v${res.data.generation_count}），共关联 ${res.data.citations.length} 条可核验出处。可点击正文 [1][2] 徽章核对左栏原文。`,
+        message: `初稿已生成（v${res.data.generation_count}），共关联 ${res.data.citations.length} 条可核验出处。点击正文 [1][2] 可定位左栏原文。`,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '生成初稿失败';
@@ -283,10 +280,10 @@ export function StudioPage() {
       applyArticleToEditor(res.data);
       setFeedback({
         variant: 'success',
-        message: `已切换模板「${targetTemplate?.name ?? ''}」重新生成初稿，当前升级至 v${res.data.generation_count}。`,
+        message: `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '换模板重新生成失败';
+      const msg = err instanceof Error ? err.message : '换模板重写失败';
       setFeedback({ variant: 'error', message: msg });
     } finally {
       setIsRegenerating(false);
@@ -318,18 +315,18 @@ export function StudioPage() {
       applyArticleToEditor(res.data);
       setFeedback({
         variant: 'success',
-        message: `已按补充观点指令重新生成初稿，当前升级至 v${res.data.generation_count}。`,
+        message: `已按补充观点重新起草，当前为 v${res.data.generation_count}。`,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '按补充指令重新生成失败';
+      const msg = err instanceof Error ? err.message : '按补充观点重写失败';
       setFeedback({ variant: 'error', message: msg });
     } finally {
       setIsRegenerating(false);
     }
   };
 
-  const handleSave = async () => {
-    if (!article) return;
+  const handleSave = useCallback(async () => {
+    if (!article || isSaving) return;
     setIsSaving(true);
     setFeedback(null);
     try {
@@ -357,7 +354,29 @@ export function StudioPage() {
     } finally {
       setIsSaving(false);
     }
-  };
+  }, [
+    article,
+    isSaving,
+    draftTitle,
+    draftOutline,
+    draftMarkdown,
+    draftStatus,
+    personalViewpoint,
+  ]);
+
+  // Global Ctrl+S / Cmd+S shortcut for effortless saving
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (article && !isSaving) {
+          void handleSave();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [article, isSaving, handleSave]);
 
   const handleCopyWechat = async () => {
     if (!article) return;
@@ -397,8 +416,8 @@ export function StudioPage() {
         variant: 'success',
         message:
           mode === 'rich'
-            ? '已复制带基础排版样式的公众号富文本（HTML + 纯文本），可直接粘贴到微信公众号后台！'
-            : '当前浏览器环境不支持富文本剪贴板，已自动降级复制纯文本内容。',
+            ? '已复制带排版样式的公众号富文本，可直接粘贴到公众号编辑器。'
+            : '当前浏览器不支持富文本剪贴板，已自动降级复制纯文本内容。',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '复制到公众号失败';
@@ -417,17 +436,15 @@ export function StudioPage() {
     );
     setFeedback({
       variant: 'info',
-      message: `已导出 Markdown 文件：${draftTitle.trim() || article.title}.md`,
+      message: `已导出 Markdown：${draftTitle.trim() || article.title}.md`,
     });
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        step="04 成稿层"
-        title="成稿工作台"
-        badge={<Badge variant="indigo">最核心体验区</Badge>}
-        description="将「话题 + 启用模板 + 原始素材」转化为可编辑初稿，左右对照溯源核验，支撑人工在 20–30 分钟内改到可发。"
+        title="写作工作台"
+        description="基于已选素材与结构模板起草初稿，对照原文溯源完成精修与导出"
         actions={
           <>
             <Button
@@ -436,7 +453,7 @@ export function StudioPage() {
               icon={<ArrowLeft className="h-3.5 w-3.5" />}
               onClick={() => navigate('/topics')}
             >
-              返回今日清单
+              返回今日选题
             </Button>
             <Button
               variant="ghost"
@@ -444,15 +461,15 @@ export function StudioPage() {
               icon={<FileText className="h-3.5 w-3.5" />}
               onClick={() => navigate('/articles')}
             >
-              查看稿件列表
+              稿件与复盘
             </Button>
           </>
         }
       />
 
       {fromMock && (
-        <NoticeBanner variant="info" title="离线演示数据模式">
-          当前未检测到本地 FastAPI 后端，工作台已自动切换至内置演示数据，一键生成、微循环重生成、引用溯源定位与公众号复制均可完整体验。
+        <NoticeBanner variant="info" title="演示模式">
+          当前使用本地演示数据，起草初稿、引用溯源定位、微循环重写与公众号复制均可直接体验。
         </NoticeBanner>
       )}
 
@@ -465,145 +482,124 @@ export function StudioPage() {
         </NoticeBanner>
       )}
 
-      {/* Top Configuration Bar (生成前配置) */}
-      <Card
-        title="生成前配置 · 话题 × 启用模板 × 个人观点"
-        description="仅展示状态为「启用」的模板骨架，默认带入简报推荐模板"
-        actions={
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-800">
-            <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
-            硬约束：模板负责结构，素材负责事实，严禁纯编
-          </span>
-        }
-      >
+      {/* Clean Top Writing Strip */}
+      <Card padding="md">
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-            正在加载工作台上下文...
+          <div className="flex items-center justify-center gap-2 py-6 text-[14px] font-normal text-[#72706b]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#27251e]" />
+            正在载入写作上下文...
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Topic selector + summary */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="space-y-2 lg:col-span-6">
-                <label
-                  htmlFor="studio-topic-select"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <Compass className="h-3.5 w-3.5 text-indigo-600" />
-                  当前选题（可快速切换）
-                </label>
+              {/* Topic selector */}
+              <div className="space-y-1.5 lg:col-span-6">
+                <SectionLabel>
+                  <label htmlFor="studio-topic-select">当前选题</label>
+                </SectionLabel>
                 <select
                   id="studio-topic-select"
                   value={topic?.id ?? ''}
                   onChange={(e) => handleTopicSwitch(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2 text-[14px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
                 >
                   {allTopics.length === 0 && (
-                    <option value="">暂无可用话题</option>
+                    <option value="">暂无可用选题</option>
                   )}
                   {allTopics.map((item) => (
                     <option key={item.id} value={item.id}>
-                      #{item.id} {item.title}
+                      {item.title}
                     </option>
                   ))}
                 </select>
-
                 {topic && (
-                  <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs leading-relaxed text-slate-600">
-                    <p className="font-medium text-slate-800">
-                      {topic.one_line_summary}
-                    </p>
-                    {topic.why_worth_writing && (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        为什么值得写：{topic.why_worth_writing}
-                      </p>
-                    )}
-                  </div>
+                  <p className="line-clamp-2 text-[12px] font-normal leading-[1.45] text-[#72706b]">
+                    {topic.one_line_summary}
+                  </p>
                 )}
               </div>
 
-              {/* Strictly Active Templates Dropdown + Personal Viewpoint */}
-              <div className="space-y-3 lg:col-span-6">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label
-                      htmlFor="studio-template-select"
-                      className="text-xs font-semibold text-slate-700"
-                    >
-                      选择模板骨架（仅显示「启用」模板）
+              {/* Strictly Active Templates Dropdown */}
+              <div className="space-y-1.5 lg:col-span-6">
+                <div className="flex items-center justify-between gap-2">
+                  <SectionLabel>
+                    <label htmlFor="studio-template-select">
+                      结构模板（仅展示启用模板）
                     </label>
-                    <span className="text-[11px] text-slate-400">
-                      可用启用模板：{activeTemplates.length} 套
-                    </span>
-                  </div>
-                  <select
-                    id="studio-template-select"
-                    value={selectedTemplateId ?? ''}
-                    onChange={(e) =>
-                      setSelectedTemplateId(
-                        e.target.value ? Number(e.target.value) : null,
-                      )
-                    }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                  >
-                    {activeTemplates.length === 0 ? (
-                      <option value="">暂无已启用模板</option>
-                    ) : (
-                      activeTemplates.map((tpl) => (
-                        <option key={tpl.id} value={tpl.id}>
-                          【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
-                          {tpl.id === recommendedTemplateId
-                            ? ' ★ 简报推荐'
-                            : ''}
-                        </option>
-                      ))
-                    )}
-                  </select>
+                  </SectionLabel>
+                  <span className="text-[11px] font-normal text-[#92918b]">
+                    可用 {activeTemplates.length} 套
+                  </span>
                 </div>
-
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="studio-viewpoint-input"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-                  >
-                    <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
-                    一句话个人观点 / 切入角度（可选）
-                  </label>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      id="studio-viewpoint-input"
-                      type="text"
-                      value={personalViewpoint}
-                      onChange={(e) => {
-                        setPersonalViewpoint(e.target.value);
-                        if (article) setHasUnsavedChanges(true);
-                      }}
-                      placeholder="例如：别盲目追全自动 Multi-Agent，带人工检查点的半自动流水线才是小团队正解..."
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                    />
-                    <Button
-                      variant="primary"
-                      size="md"
-                      loading={isGenerating}
-                      icon={<Sparkles className="h-4 w-4" />}
-                      onClick={() => void handleGenerateDraft()}
-                      className="shrink-0"
-                    >
-                      一键生成初稿
-                    </Button>
-                  </div>
-                </div>
+                <select
+                  id="studio-template-select"
+                  value={selectedTemplateId ?? ''}
+                  onChange={(e) =>
+                    setSelectedTemplateId(
+                      e.target.value ? Number(e.target.value) : null,
+                    )
+                  }
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2 text-[14px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+                >
+                  {activeTemplates.length === 0 ? (
+                    <option value="">暂无已启用模板</option>
+                  ) : (
+                    activeTemplates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
+                        {tpl.id === recommendedTemplateId ? ' · 推荐' : ''}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {topic?.why_worth_writing && (
+                  <p className="line-clamp-2 text-[12px] font-normal leading-[1.45] text-[#92918b]">
+                    切入参考：{topic.why_worth_writing}
+                  </p>
+                )}
               </div>
+            </div>
+
+            {/* Inline Personal Viewpoint + Primary Ink CTA */}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="cf-hero-glow flex flex-1 items-center rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5]/60 px-3.5 py-0.5">
+                <input
+                  id="studio-viewpoint-input"
+                  type="text"
+                  value={personalViewpoint}
+                  onChange={(e) => {
+                    setPersonalViewpoint(e.target.value);
+                    if (article) setHasUnsavedChanges(true);
+                  }}
+                  placeholder="补充你的个人观点或切入角度（可选）"
+                  aria-label="补充你的个人观点或切入角度"
+                  className="w-full bg-transparent py-2 text-[14px] font-normal text-[#27251e] placeholder:text-[#92918b] focus:outline-none"
+                />
+              </div>
+              <Button
+                variant="primary"
+                size="lg"
+                loading={isGenerating}
+                icon={<Sparkles className="h-4 w-4" />}
+                onClick={() => void handleGenerateDraft()}
+                className="shrink-0"
+              >
+                一键生成初稿
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-normal text-[#92918b]">
+              <span>模板负责结构 · 素材负责事实</span>
+              <span>已勾选 {selectedMaterialIds.length} 条参考素材</span>
             </div>
           </div>
         )}
       </Card>
 
-      {/* Split-Pane Workspace: Left Source Trace + Right Draft Editor */}
+      {/* Split Paper Workspace: Left Source Trace + Right Draft Editor */}
       {!loading && (
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-          <div className="xl:col-span-5 xl:sticky xl:top-5">
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+          <div className="xl:col-span-5 xl:sticky xl:top-6">
             <SourceTracePane
               availableMaterials={availableMaterials}
               linkedMaterialIds={linkedMaterialIds}

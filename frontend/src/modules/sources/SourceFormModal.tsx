@@ -34,6 +34,9 @@ const INTERVAL_PRESETS = [
   { value: 1440, label: '每日 1 次' },
 ];
 
+const INPUT_CLASS =
+  'w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none';
+
 export function SourceFormModal({
   open,
   initialSource,
@@ -159,7 +162,7 @@ export function SourceFormModal({
       onClose={onClose}
       size="xl"
       title={initialSource ? '编辑订阅源' : '新增订阅源'}
-      description="配置 RSS 自动抓取源或人工补料通道；支持先测试 Feed 连通性并预览最新条目，权重与所属 IP 会直接参与每日选题评分。"
+      description="配置 RSS 自动抓取源或人工补料通道；支持先测试 Feed 连通性并预览最新条目，权重与所属 IP 会参与每日选题排序。"
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={submitting}>
@@ -178,11 +181,11 @@ export function SourceFormModal({
           </NoticeBanner>
         ) : null}
 
-        {/* 新建模式：常用高质量 AI / 科技 RSS 推荐模板一键填入 */}
+        {/* 新建模式：已验证高质量 RSS 推荐模板 */}
         {!initialSource ? (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
-              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+          <div className="space-y-2 rounded-[16px] border border-[#e5e3de] bg-[#f4f1ea] p-3.5">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+              <Sparkles className="h-3.5 w-3.5 text-[#72706b]" />
               常用高质量 AI / 科技 RSS 推荐模板（点击一键填入）
             </div>
             <div className="flex flex-wrap gap-2">
@@ -192,12 +195,10 @@ export function SourceFormModal({
                   type="button"
                   onClick={() => handleApplyPreset(preset)}
                   title={preset.description}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200/80 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-700 shadow-sm transition-colors hover:border-indigo-400 hover:bg-indigo-50"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-1 text-[12px] text-[#27251e] transition-colors hover:border-[#016a71] hover:bg-[#f2efe9]"
                 >
                   <span>+ {preset.name}</span>
-                  <span className="text-[11px] font-normal text-slate-400">
-                    权重 {preset.weight}
-                  </span>
+                  <span className="text-[11px] text-[#92918b]">权重 {preset.weight}</span>
                 </button>
               ))}
             </div>
@@ -206,30 +207,30 @@ export function SourceFormModal({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
-              订阅源名称 <span className="text-rose-500">*</span>
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+              订阅源名称 <span className="text-[#9a3412]">*</span>
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：Anthropic Research & News"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              placeholder="例如：阮一峰的网络日志"
+              className={INPUT_CLASS}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
-              信源类型 <span className="text-rose-500">*</span>
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+              信源类型 <span className="text-[#9a3412]">*</span>
             </label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setSourceType('rss')}
-                className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                className={`rounded-[12px] border px-3 py-2 text-[12px] transition-colors ${
                   sourceType === 'rss'
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                    : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
                 }`}
               >
                 RSS 优先（自动抓取）
@@ -240,10 +241,10 @@ export function SourceFormModal({
                   setSourceType('manual');
                   setFeedTestResult(null);
                 }}
-                className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                className={`rounded-[12px] border px-3 py-2 text-[12px] transition-colors ${
                   sourceType === 'manual'
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                    : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
                 }`}
               >
                 手动录入通道
@@ -254,9 +255,9 @@ export function SourceFormModal({
 
         {/* RSS URL + 测试连通并预览 */}
         <div className="space-y-2.5">
-          <label className="block text-xs font-medium text-slate-700">
+          <label className="block text-[12px] font-medium text-[#27251e]">
             订阅源 URL{' '}
-            {sourceType === 'rss' ? <span className="text-rose-500">*</span> : '（可选）'}
+            {sourceType === 'rss' ? <span className="text-[#9a3412]">*</span> : '（可选）'}
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -271,11 +272,11 @@ export function SourceFormModal({
                   ? 'https://example.com/rss.xml'
                   : '可留空，或填写常用资讯入口页链接'
               }
-              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className={`flex-1 ${INPUT_CLASS}`}
             />
             {sourceType === 'rss' ? (
               <Button
-                variant="secondary"
+                variant="outline"
                 icon={<PlugZap className="h-4 w-4" />}
                 loading={testingFeed}
                 disabled={!url.trim() || submitting}
@@ -289,19 +290,19 @@ export function SourceFormModal({
           {/* 测试连通与条目预览区 */}
           {feedTestResult ? (
             feedTestResult.reachable ? (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
+              <div className="space-y-2.5 rounded-[16px] border border-[#d1d1cd] bg-[#f4f1ea] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    <span className="font-semibold text-emerald-900">Feed 连通验证通过</span>
-                    <Badge variant="emerald">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <CheckCircle2 className="h-4 w-4 text-[#27251e]" />
+                    <span className="font-medium text-[#27251e]">Feed 连通验证通过</span>
+                    <Badge variant="teal">
                       {feedTestResult.feed_format === 'atom'
                         ? 'Atom Feed'
                         : feedTestResult.feed_format === 'rss'
                           ? 'RSS 2.0'
                           : 'XML Feed'}
                     </Badge>
-                    <Badge variant="indigo">解析到 {feedTestResult.item_count} 条内容</Badge>
+                    <Badge variant="slate">解析到 {feedTestResult.item_count} 条内容</Badge>
                   </div>
 
                   {feedTestResult.feed_title ? (
@@ -317,14 +318,14 @@ export function SourceFormModal({
                 </div>
 
                 {feedTestResult.sample_items.length > 0 ? (
-                  <div className="divide-y divide-emerald-100 rounded-lg border border-emerald-200/70 bg-white px-3 py-1">
+                  <div className="divide-y divide-[#e5e3de] rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] px-3 py-1">
                     {feedTestResult.sample_items.slice(0, 3).map((item, idx) => (
-                      <div key={`${item.url}-${idx}`} className="py-2 text-xs space-y-0.5">
+                      <div key={`${item.url}-${idx}`} className="space-y-0.5 py-2 text-[12px]">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="font-medium text-slate-800">
+                          <span className="font-medium text-[#27251e]">
                             {idx + 1}. {item.title}
                           </span>
-                          <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-400">
+                          <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#92918b]">
                             {item.published_at ? (
                               <span>{formatShortDateTime(item.published_at)}</span>
                             ) : null}
@@ -333,7 +334,7 @@ export function SourceFormModal({
                                 href={item.url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="text-indigo-600 hover:underline"
+                                className="text-[#72706b] hover:text-[#27251e]"
                                 aria-label="打开预览链接"
                               >
                                 <ExternalLink className="h-3 w-3" />
@@ -342,7 +343,7 @@ export function SourceFormModal({
                           </div>
                         </div>
                         {item.summary ? (
-                          <p className="text-[11px] text-slate-500 line-clamp-1">{item.summary}</p>
+                          <p className="text-[11px] text-[#72706b] line-clamp-1">{item.summary}</p>
                         ) : null}
                       </div>
                     ))}
@@ -350,7 +351,7 @@ export function SourceFormModal({
                 ) : null}
               </div>
             ) : (
-              <NoticeBanner variant="warning" title="Feed 连通测试未通过">
+              <NoticeBanner variant="error" title="Feed 连通测试未通过">
                 {feedTestResult.error ||
                   '目标地址当前无法访问或不是有效的 RSS/Atom XML 格式，请检查链接或改用「手动录入素材」。'}
               </NoticeBanner>
@@ -360,25 +361,25 @@ export function SourceFormModal({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
-              所属 IP / 主题 <span className="text-rose-500">*</span>
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
+              所属 IP / 主题 <span className="text-[#9a3412]">*</span>
             </label>
             <input
               type="text"
               value={ipTopic}
               onChange={(e) => setIpTopic(e.target.value)}
               placeholder="AI 提效实战派"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className={INPUT_CLASS}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">抓取频率</label>
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">抓取频率</label>
             <select
               value={intervalMinutes}
               disabled={sourceType === 'manual'}
               onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-100 disabled:text-slate-400"
+              className={`${INPUT_CLASS} disabled:bg-[#f4f1ea] disabled:text-[#92918b]`}
             >
               {INTERVAL_PRESETS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -389,9 +390,9 @@ export function SourceFormModal({
           </div>
 
           <div>
-            <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700">
+            <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-[#27251e]">
               <span>信源权重（1–10）</span>
-              <span className="font-semibold text-indigo-600">{weight}</span>
+              <span className="text-[#27251e]">{weight}</span>
             </label>
             <input
               type="range"
@@ -399,13 +400,13 @@ export function SourceFormModal({
               max={10}
               value={weight}
               onChange={(e) => setWeight(Number(e.target.value))}
-              className="mt-2 w-full accent-indigo-600"
+              className="mt-2 w-full accent-[#27251e]"
             />
           </div>
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+          <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
             标签（逗号或空格分隔）
           </label>
           <input
@@ -413,14 +414,14 @@ export function SourceFormModal({
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
             placeholder="例如：大模型, Agent, 实测, 工程实战"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className={INPUT_CLASS}
           />
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+        <label className="flex cursor-pointer items-center justify-between rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea] px-4 py-3">
           <div>
-            <p className="text-sm font-medium text-slate-800">启用状态</p>
-            <p className="text-xs text-slate-500">
+            <p className="text-[14px] font-medium text-[#27251e]">启用状态</p>
+            <p className="text-[12px] text-[#72706b]">
               启用后将在定时调度、到期抓取和「全部立即抓取」中自动拉取更新
             </p>
           </div>
@@ -428,7 +429,7 @@ export function SourceFormModal({
             type="checkbox"
             checked={isActive}
             onChange={(e) => setIsActive(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            className="h-4 w-4 accent-[#016a71]"
           />
         </label>
       </form>

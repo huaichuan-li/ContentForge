@@ -19,6 +19,7 @@ import {
   EmptyState,
   NoticeBanner,
   PageHeader,
+  PillChip,
 } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
@@ -50,28 +51,19 @@ const STATUS_FILTER_TABS: Array<{ value: ArticleStatus | ''; label: string }> = 
   { value: 'published', label: ARTICLE_STATUS_LABELS.published },
 ];
 
-function getArticleStatusVariant(
-  status: ArticleStatus,
-): 'slate' | 'amber' | 'indigo' | 'emerald' {
-  switch (status) {
-    case 'draft':
-      return 'slate';
-    case 'in_review':
-      return 'amber';
-    case 'ready':
-      return 'indigo';
-    case 'published':
-      return 'emerald';
+function renderSelfRatingBadge(rating: SelfRating | null) {
+  if (!rating) return null;
+  if (rating === 'good') {
+    return <Badge variant="teal">自评：{SELF_RATING_LABELS.good}</Badge>;
   }
-}
-
-function getSelfRatingVariant(
-  rating: SelfRating | null,
-): 'emerald' | 'amber' | 'rose' | 'slate' {
-  if (rating === 'good') return 'emerald';
-  if (rating === 'average') return 'amber';
-  if (rating === 'poor') return 'rose';
-  return 'slate';
+  if (rating === 'poor') {
+    return (
+      <span className="inline-flex items-center rounded-full border border-[#dec7ba] bg-[#f7f0eb] px-2.5 py-0.5 text-[11px] font-medium leading-[1.43] text-[#9a3412]">
+        自评：{SELF_RATING_LABELS.poor}
+      </span>
+    );
+  }
+  return <Badge variant="default">自评：{SELF_RATING_LABELS.average}</Badge>;
 }
 
 function formatUpdatedAt(iso: string): string {
@@ -229,7 +221,7 @@ export function ArticlesPage() {
         variant: 'success',
         message:
           updated.status === 'published'
-            ? `《${updated.title}》已标记为「已发」并保存发布链接与复盘备注。`
+            ? `《${updated.title}》已标记为「已发」并留存发布链接与复盘。`
             : `《${updated.title}》状态与复盘信息已更新。`,
       });
     } catch (err) {
@@ -243,36 +235,31 @@ export function ArticlesPage() {
   const targetReached = meta.published_count >= meta.weekly_target;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        step="05 闭环层"
-        title="稿件与复盘列表"
-        description="承接流程 7–8 步：管理成稿进度、留存真实发布证明、按模板周复盘驱动结构迭代（严格不做复杂数据看板）。"
+        title="稿件与复盘"
+        description="跟踪成稿进度、留存发布链接，并按模板做轻量周度复盘"
         actions={
-          /* Subtle progress pill ONLY — strictly no heavy dashboard or charts */
-          <div
-            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-sm ${
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium tabular-nums ${
               targetReached
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-indigo-200 bg-indigo-50/90 text-indigo-800'
+                ? 'border-[#27251e] bg-[#27251e] text-[#faf8f5]'
+                : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e]'
             }`}
           >
             {targetReached ? (
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5" />
             ) : (
-              <Target className="h-3.5 w-3.5 text-indigo-600" />
+              <Target className="h-3.5 w-3.5 text-[#72706b]" />
             )}
-            <span className="tabular-nums">
-              本周已发进度：{meta.published_count} / {meta.weekly_target} 篇（对齐
-              W8 ≥ {meta.weekly_target} 篇）
-            </span>
-          </div>
+            本周已发 {meta.published_count} / {meta.weekly_target} 篇
+          </span>
         }
       />
 
       {fromMock && (
-        <NoticeBanner variant="info" title="离线演示数据模式">
-          当前使用内置演示稿件与复盘数据，筛选、发布回填弹窗、周度按模板分组复盘以及跳转模板库闭环均可直接交互体验。
+        <NoticeBanner variant="info" title="演示模式">
+          当前展示本地演示稿件与复盘记录，筛选、发布回填弹窗与跳转模板库提炼均可完整体验。
         </NoticeBanner>
       )}
 
@@ -285,52 +272,25 @@ export function ArticlesPage() {
         </NoticeBanner>
       )}
 
-      {/* View Mode Switcher */}
+      {/* PillChip View Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-          <button
-            type="button"
+        <div className="flex flex-wrap items-center gap-2">
+          <PillChip
+            active={activeTab === 'list'}
             onClick={() => setActiveTab('list')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all ${
-              activeTab === 'list'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
+            icon={<ListChecks className="h-3.5 w-3.5" />}
+            count={meta.total}
           >
-            <ListChecks className="h-3.5 w-3.5" />
-            稿件进度列表
-            <span
-              className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
-                activeTab === 'list'
-                  ? 'bg-indigo-500 text-white'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {meta.total}
-            </span>
-          </button>
-
-          <button
-            type="button"
+            全部稿件
+          </PillChip>
+          <PillChip
+            active={activeTab === 'weekly'}
             onClick={() => setActiveTab('weekly')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all ${
-              activeTab === 'weekly'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
+            icon={<Layers className="h-3.5 w-3.5" />}
+            count={meta.published_count}
           >
-            <Layers className="h-3.5 w-3.5" />
-            周度轻量复盘（按模板分组）
-            <span
-              className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
-                activeTab === 'weekly'
-                  ? 'bg-indigo-500 text-white'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {meta.published_count} 篇已发
-            </span>
-          </button>
+            周度复盘
+          </PillChip>
         </div>
 
         <Button
@@ -339,76 +299,62 @@ export function ArticlesPage() {
           icon={<FileText className="h-3.5 w-3.5" />}
           onClick={() => navigate('/studio')}
         >
-          去成稿工作台写新稿
+          去写作工作台
         </Button>
       </div>
 
-      {/* Tab 1: 稿件进度列表 */}
+      {/* Tab 1: 全部稿件 */}
       {activeTab === 'list' && (
         <div className="space-y-4">
-          {/* Filter Bar */}
-          <Card padding="sm">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              {/* Status filter pills */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs font-medium text-slate-500">
-                  按状态筛选：
-                </span>
-                {STATUS_FILTER_TABS.map((tab) => {
-                  const isActive = statusFilter === tab.value;
-                  return (
-                    <button
-                      key={tab.value || 'all'}
-                      type="button"
-                      onClick={() => setStatusFilter(tab.value)}
-                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                        isActive
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-white hover:text-slate-900'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Template filter select */}
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="articles-template-filter"
-                  className="shrink-0 text-xs font-medium text-slate-500"
+          {/* Clean Filter Strip */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STATUS_FILTER_TABS.map((tab) => (
+                <PillChip
+                  key={tab.value || 'all'}
+                  active={statusFilter === tab.value}
+                  onClick={() => setStatusFilter(tab.value)}
+                  className="px-3 py-1 text-[13px]"
                 >
-                  所用模板：
-                </label>
-                <select
-                  id="articles-template-filter"
-                  value={templateFilter}
-                  onChange={(e) => setTemplateFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                >
-                  <option value="">全部模板</option>
-                  {templates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  {tab.label}
+                </PillChip>
+              ))}
             </div>
-          </Card>
 
-          {/* Articles Table */}
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="articles-template-filter"
+                className="shrink-0 text-[12px] font-normal text-[#72706b]"
+              >
+                模板
+              </label>
+              <select
+                id="articles-template-filter"
+                value={templateFilter}
+                onChange={(e) => setTemplateFilter(e.target.value)}
+                className="rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-1.5 text-[13px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+              >
+                <option value="">全部模板</option>
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Serene Soft Paper Editorial List */}
           {loadingList ? (
-            <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-14 text-sm text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <div className="flex items-center justify-center gap-2 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] py-14 text-[14px] font-normal text-[#72706b] shadow-subtle">
+              <Loader2 className="h-4 w-4 animate-spin text-[#27251e]" />
               正在加载稿件列表...
             </div>
           ) : articles.length === 0 ? (
             <EmptyState
-              icon={<FileText className="h-5 w-5 text-slate-500" />}
+              icon={<FileText className="h-5 w-5 text-[#72706b]" />}
               title="当前筛选条件下暂无稿件"
-              description="可以清空状态或模板筛选条件，或前往「今日可写清单 / 成稿工作台」生成新的初稿。"
+              description="可以清空状态或模板筛选，或前往「今日选题 / 写作工作台」起草新稿。"
               action={
                 <Button
                   variant="outline"
@@ -418,203 +364,155 @@ export function ArticlesPage() {
                     setTemplateFilter('');
                   }}
                 >
-                  重置筛选条件
+                  重置筛选
                 </Button>
               }
             />
           ) : (
             <Card padding="none" className="overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="min-w-[230px] px-4 py-3">稿件标题</th>
-                      <th className="min-w-[170px] px-4 py-3">关联话题</th>
-                      <th className="min-w-[150px] px-4 py-3">所用模板</th>
-                      <th className="whitespace-nowrap px-4 py-3">当前状态</th>
-                      <th className="whitespace-nowrap px-4 py-3">发布链接</th>
-                      <th className="whitespace-nowrap px-4 py-3">效果自评</th>
-                      <th className="min-w-[190px] px-4 py-3">一句复盘备注</th>
-                      <th className="whitespace-nowrap px-4 py-3">更新时间</th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right">
-                        操作
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {articles.map((article) => {
-                      const isPublished = article.status === 'published';
-                      const isGoodPublished =
-                        isPublished && article.self_rating === 'good';
+              <div className="divide-y divide-[#e5e3de]">
+                {articles.map((article) => {
+                  const isPublished = article.status === 'published';
+                  const isGoodPublished =
+                    isPublished && article.self_rating === 'good';
 
-                      return (
-                        <tr
-                          key={article.id}
-                          className="align-top transition-colors hover:bg-slate-50/70"
-                        >
-                          {/* 稿件标题 */}
-                          <td className="px-4 py-3.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(`/studio?articleId=${article.id}`)
-                              }
-                              className="text-left text-sm font-semibold leading-snug text-slate-900 hover:text-indigo-600"
-                            >
-                              {article.title}
-                            </button>
-                            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
-                              <span>#{article.id}</span>
-                              <span>·</span>
-                              <span>v{article.generation_count} 版本</span>
-                            </div>
-                          </td>
+                  return (
+                    <article
+                      key={article.id}
+                      className="flex flex-col gap-4 px-5 py-4 transition-colors hover:bg-[#f4f1ea]/45 lg:flex-row lg:items-start lg:justify-between"
+                    >
+                      {/* Main editorial info */}
+                      <div className="min-w-0 flex-1 space-y-2">
+                        {/* Status + Self-rating + Version + Timestamp */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant={isPublished ? 'ink' : 'default'}
+                            dot
+                          >
+                            {ARTICLE_STATUS_LABELS[article.status]}
+                          </Badge>
 
-                          {/* 关联话题 */}
-                          <td className="px-4 py-3.5 text-slate-600">
-                            {article.topic_title ? (
-                              <span className="line-clamp-2 leading-relaxed">
-                                {article.topic_title}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
-                          </td>
+                          {renderSelfRatingBadge(article.self_rating)}
 
-                          {/* 所用模板 */}
-                          <td className="px-4 py-3.5">
-                            {article.template_name ? (
-                              <div className="space-y-1">
-                                <p className="font-medium text-slate-800">
-                                  {article.template_name}
-                                </p>
-                                {article.template_category && (
-                                  <Badge variant="slate">
-                                    {
-                                      TEMPLATE_CATEGORY_LABELS[
-                                        article.template_category
-                                      ]
-                                    }
-                                  </Badge>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-400">未绑定模板</span>
-                            )}
-                          </td>
+                          <span className="text-[12px] font-normal text-[#92918b] tabular-nums">
+                            v{article.generation_count} · 更新于{' '}
+                            {formatUpdatedAt(article.updated_at)}
+                          </span>
+                        </div>
 
-                          {/* 当前状态 */}
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            <Badge
-                              variant={getArticleStatusVariant(article.status)}
-                              dot
-                            >
-                              {ARTICLE_STATUS_LABELS[article.status]}
-                            </Badge>
-                          </td>
+                        {/* Title */}
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(`/studio?articleId=${article.id}`)
+                            }
+                            className="text-left text-[16px] font-medium leading-[1.45] text-[#27251e] transition-colors hover:text-[#016a71]"
+                          >
+                            {article.title}
+                          </button>
+                        </div>
 
-                          {/* 发布链接 */}
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            {article.publish_url ? (
+                        {/* Quiet metadata line: Topic · Template · Publish Link */}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] font-normal text-[#72706b]">
+                          {article.topic_title && (
+                            <span className="max-w-md truncate">
+                              话题：{article.topic_title}
+                            </span>
+                          )}
+
+                          {article.topic_title && article.template_name && (
+                            <span className="text-[#d1d1cd]">·</span>
+                          )}
+
+                          {article.template_name && (
+                            <span>
+                              模板：{article.template_name}
+                              {article.template_category
+                                ? `（${TEMPLATE_CATEGORY_LABELS[article.template_category]}）`
+                                : ''}
+                            </span>
+                          )}
+
+                          {article.publish_url ? (
+                            <>
+                              <span className="text-[#d1d1cd]">·</span>
                               <a
                                 href={article.publish_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                                className="inline-flex items-center gap-1 text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
                               >
                                 <ExternalLink className="h-3.5 w-3.5" />
                                 公众号原文
                               </a>
-                            ) : (
-                              <span className="text-slate-400">未回填</span>
-                            )}
-                          </td>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-[#d1d1cd]">·</span>
+                              <span className="text-[#92918b]">
+                                未回填发布链接
+                              </span>
+                            </>
+                          )}
+                        </div>
 
-                          {/* 效果自评标签 */}
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            {article.self_rating ? (
-                              <Badge
-                                variant={getSelfRatingVariant(
-                                  article.self_rating,
-                                )}
-                              >
-                                {SELF_RATING_LABELS[article.self_rating]}
-                              </Badge>
-                            ) : (
-                              <span className="text-slate-400">待自评</span>
-                            )}
-                          </td>
+                        {/* Review note quote */}
+                        {article.review_note && (
+                          <p className="border-l-2 border-[#d1d1cd] pl-3 text-[13px] font-normal leading-[1.5] text-[#72706b]">
+                            {article.review_note}
+                          </p>
+                        )}
+                      </div>
 
-                          {/* 一句复盘备注 */}
-                          <td className="px-4 py-3.5 text-slate-600">
-                            {article.review_note ? (
-                              <p className="line-clamp-2 leading-relaxed">
-                                {article.review_note}
-                              </p>
-                            ) : (
-                              <span className="text-slate-400">暂无备注</span>
-                            )}
-                          </td>
+                      {/* Right actions */}
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-col lg:items-end">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            icon={<Pencil className="h-3 w-3" />}
+                            onClick={() =>
+                              navigate(`/studio?articleId=${article.id}`)
+                            }
+                          >
+                            继续编辑
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            icon={<ClipboardCheck className="h-3 w-3" />}
+                            onClick={() => setEditingArticle(article)}
+                          >
+                            发布与复盘
+                          </Button>
+                        </div>
 
-                          {/* 更新时间 */}
-                          <td className="whitespace-nowrap px-4 py-3.5 tabular-nums text-slate-500">
-                            {formatUpdatedAt(article.updated_at)}
-                          </td>
-
-                          {/* Row Actions */}
-                          <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                            <div className="flex flex-col items-end gap-1.5">
-                              <div className="flex items-center gap-1.5">
-                                <Button
-                                  variant="outline"
-                                  size="xs"
-                                  icon={<Pencil className="h-3 w-3" />}
-                                  onClick={() =>
-                                    navigate(`/studio?articleId=${article.id}`)
-                                  }
-                                >
-                                  去工作台编辑
-                                </Button>
-                                <Button
-                                  variant={isPublished ? 'ghost' : 'secondary'}
-                                  size="xs"
-                                  icon={<ClipboardCheck className="h-3 w-3" />}
-                                  onClick={() => setEditingArticle(article)}
-                                >
-                                  {isPublished ? '更新复盘' : '标记已发 / 回填复盘'}
-                                </Button>
-                              </div>
-
-                              {isPublished && (
-                                <Button
-                                  variant={
-                                    isGoodPublished ? 'primary' : 'outline'
-                                  }
-                                  size="xs"
-                                  icon={<Sparkles className="h-3 w-3" />}
-                                  onClick={() =>
-                                    navigate(
-                                      `/templates?extractFromArticleId=${article.id}`,
-                                    )
-                                  }
-                                >
-                                  送回模板库提炼
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                        {isPublished && (
+                          <Button
+                            variant={isGoodPublished ? 'primary' : 'outline'}
+                            size="xs"
+                            icon={<Sparkles className="h-3 w-3" />}
+                            onClick={() =>
+                              navigate(
+                                `/templates?extractFromArticleId=${article.id}`,
+                              )
+                            }
+                          >
+                            送回提炼模板
+                          </Button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </Card>
           )}
         </div>
       )}
 
-      {/* Tab 2: 周度轻量复盘（按模板浏览） */}
+      {/* Tab 2: 周度复盘 */}
       {activeTab === 'weekly' && (
         <WeeklyReviewTab
           groups={weeklyGroups}

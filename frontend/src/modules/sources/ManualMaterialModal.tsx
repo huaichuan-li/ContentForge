@@ -22,6 +22,9 @@ interface ManualMaterialModalProps {
   onSubmit: (payload: ManualMaterialPayload) => Promise<void>;
 }
 
+const INPUT_CLASS =
+  'w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none';
+
 export function ManualMaterialModal({
   open,
   submittingMode,
@@ -145,15 +148,15 @@ export function ManualMaterialModal({
       open={open}
       onClose={onClose}
       size="lg"
-      title="手动录入素材（非 RSS 渠道兜底入口）"
-      description="面向邮件订阅、公众号、社群截图转写或临时发现的网页文章；支持先粘贴链接自动解析，再选择仅入素材池或直接去写稿。"
+      title="手动录入素材"
+      description="面向邮件订阅、公众号、社群笔记或网页文章；支持先粘贴链接自动解析，再选择仅存素材池或直接去写稿。"
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={isBusy}>
             取消
           </Button>
           <Button
-            variant="secondary"
+            variant="outline"
             icon={<Database className="h-4 w-4" />}
             loading={submittingMode === 'pool'}
             disabled={isBusy}
@@ -181,23 +184,21 @@ export function ManualMaterialModal({
         ) : null}
 
         {/* 顶部：网页链接 + 解析网页自动填充 */}
-        <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-950">
-              <Globe className="h-3.5 w-3.5 text-indigo-600" />
-              原文网页链接 URL（支持一键自动解析，同时用于 URL 归一去重）
-            </label>
-          </div>
+        <div className="space-y-2.5 rounded-[16px] border border-[#e5e3de] bg-[#f4f1ea] p-3.5">
+          <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+            <Globe className="h-3.5 w-3.5 text-[#72706b]" />
+            原文网页链接 URL（支持一键自动解析，同时用于 URL 归一去重）
+          </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://example.com/article..."
-              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className={`flex-1 ${INPUT_CLASS}`}
             />
             <Button
-              variant="secondary"
+              variant="outline"
               icon={<Sparkles className="h-4 w-4" />}
               loading={parsingUrl}
               disabled={!url.trim() || submittingMode !== null}
@@ -208,10 +209,7 @@ export function ManualMaterialModal({
           </div>
 
           {parseNotice ? (
-            <NoticeBanner
-              variant={parseNotice.variant}
-              onDismiss={() => setParseNotice(null)}
-            >
+            <NoticeBanner variant={parseNotice.variant} onDismiss={() => setParseNotice(null)}>
               {parseNotice.message}
             </NoticeBanner>
           ) : null}
@@ -220,16 +218,16 @@ export function ManualMaterialModal({
         {/* 标题 + 首行作为标题快捷按钮 */}
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <label className="block text-xs font-medium text-slate-700">
-              素材标题 <span className="text-rose-500">*</span>
+            <label className="block text-[12px] font-medium text-[#27251e]">
+              素材标题 <span className="text-[#9a3412]">*</span>
             </label>
             {showFirstLineHelper ? (
               <button
                 type="button"
                 onClick={() => setTitle(firstContentLine)}
-                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[#d1d1cd] bg-[#f4f1ea] px-2 py-0.5 text-[12px] text-[#27251e] hover:bg-[#e5e3de]"
               >
-                <Wand2 className="h-3 w-3" />
+                <Wand2 className="h-3 w-3 text-[#72706b]" />
                 用首行作为标题
               </button>
             ) : null}
@@ -239,39 +237,39 @@ export function ManualMaterialModal({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="例如：某 AI 工具新版实测反馈 / 行业报告核心数据摘要"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className={INPUT_CLASS}
           />
         </div>
 
         {/* 正文内容 */}
         <div>
-          <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700">
-            <span>正文内容 / 核心事实摘录（若仅填链接将由后端尝试补抓）</span>
-            <span className="font-normal text-slate-400">{content.trim().length} 字</span>
+          <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-[#27251e]">
+            <span>正文内容 / 核心事实摘录（若仅填链接将由系统尝试自动补抓）</span>
+            <span className="font-normal text-[#92918b]">{content.trim().length} 字</span>
           </label>
           <textarea
             rows={6}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder="直接粘贴文章正文、核心数据、原话摘录或个人一手实测记录。若标题留空且正文含多行，上方会出现「用首行作为标题」快捷按钮。"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className={`${INPUT_CLASS} leading-[1.55]`}
           />
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">来源备注</label>
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">来源备注</label>
             <input
               type="text"
               value={sourceName}
               onChange={(e) => setSourceName(e.target.value)}
               placeholder="例如：Newsletter / 行业群摘录 / 播客纪要"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className={INPUT_CLASS}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
               标签（逗号或空格分隔）
             </label>
             <input
@@ -279,7 +277,7 @@ export function ManualMaterialModal({
               value={tagsRaw}
               onChange={(e) => setTagsRaw(e.target.value)}
               placeholder="例如：突发热点, 实测, MCP"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className={INPUT_CLASS}
             />
           </div>
         </div>

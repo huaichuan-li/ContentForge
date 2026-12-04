@@ -7,6 +7,7 @@ import {
   FileSearch,
   Link2,
 } from 'lucide-react';
+import { PillChip } from '@/shared/components/ui';
 import type { CitationItem, Material } from '@/shared/types';
 
 interface SourceTracePaneProps {
@@ -100,53 +101,47 @@ export function SourceTracePane({
   };
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex h-full flex-col overflow-hidden rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] shadow-subtle">
       {/* Header */}
-      <div className="border-b border-slate-200 px-4 py-3.5">
+      <div className="border-b border-[#e5e3de] px-4 py-4">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-              <FileSearch className="h-4 w-4" />
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] border border-[#e5e3de] bg-[#f4f1ea] text-[#27251e]">
+              <FileSearch className="h-3.5 w-3.5" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                原始素材溯源面板
+              <h2 className="text-[15px] font-medium leading-[1.35] text-[#27251e]">
+                参考素材溯源
               </h2>
-              <p className="text-xs text-slate-500">
-                勾选参与生成的事实素材 · 点击右侧 [1] 编号自动定位核验
+              <p className="text-[12px] font-normal leading-[1.43] text-[#92918b]">
+                勾选参与生成的事实素材 · 点击右侧 [1] 定位核验
               </p>
             </div>
           </div>
-          <span className="shrink-0 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+          <span className="shrink-0 rounded-full border border-[#d1d1cd] bg-[#f2efe9] px-2.5 py-0.5 text-[11px] font-medium text-[#72706b] tabular-nums">
             已选 {selectedMaterialIds.length} / {availableMaterials.length}
           </span>
         </div>
 
         {/* Sub-toolbar */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-            <button
-              type="button"
+          <div className="flex flex-wrap items-center gap-1.5">
+            <PillChip
+              active={filterMode === 'all'}
               onClick={() => setFilterMode('all')}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                filterMode === 'all'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              count={availableMaterials.length}
+              className="px-2.5 py-1 text-[12px]"
             >
-              全部可用 ({availableMaterials.length})
-            </button>
-            <button
-              type="button"
+              全部可用
+            </PillChip>
+            <PillChip
+              active={filterMode === 'cited'}
               onClick={() => setFilterMode('cited')}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                filterMode === 'cited'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              count={citations.length}
+              className="px-2.5 py-1 text-[12px]"
             >
-              正文中已引用 ({citations.length})
-            </button>
+              正文已引用
+            </PillChip>
           </div>
 
           <div className="flex items-center gap-2">
@@ -154,41 +149,41 @@ export function SourceTracePane({
               <button
                 type="button"
                 onClick={onClearActiveRef}
-                className="rounded-md bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                className="rounded-full bg-[#016a71] px-2.5 py-0.5 text-[11px] font-medium text-[#faf8f5] transition-opacity hover:opacity-90"
               >
-                正在核验 [{activeRefIndex}] ×
+                核验 [{activeRefIndex}] ×
               </button>
             )}
             {linkedMaterialIds.length > 0 && (
               <button
                 type="button"
                 onClick={onSelectLinkedOnly}
-                className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-indigo-600 hover:underline"
+                className="text-[12px] font-normal text-[#72706b] underline-offset-4 transition-colors hover:text-[#27251e] hover:underline"
               >
-                仅选当前话题关联素材
+                仅选关联素材
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Material cards list */}
-      <div className="max-h-[calc(100vh-260px)] flex-1 space-y-3 overflow-y-auto p-4">
+      {/* Material rows list with hairline Warm Mist dividers */}
+      <div className="max-h-[calc(100vh-260px)] flex-1 overflow-y-auto">
         {visibleMaterials.length === 0 && orphanCitations.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-            <p className="text-sm font-medium text-slate-600">
+          <div className="px-5 py-12 text-center">
+            <p className="text-[14px] font-medium text-[#27251e]">
               {filterMode === 'cited'
                 ? '当前初稿尚未标注引用素材编号'
-                : '暂无可用原始素材'}
+                : '暂无可用参考素材'}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1.5 text-[12px] leading-[1.5] text-[#92918b]">
               {filterMode === 'cited'
-                ? '点击「一键生成初稿」后，正文中引用的素材会自动绑定 [1]、[2] 溯源编号'
-                : '请先在「信息源管理」抓取或手动录入原始素材'}
+                ? '点击「一键生成初稿」后，正文引用的事实素材会自动绑定 [1]、[2] 溯源编号'
+                : '请先在「订阅与素材」中抓取或手动录入原始素材'}
             </p>
           </div>
         ) : (
-          <>
+          <div className="divide-y divide-[#d1d1cd]/70">
             {visibleMaterials.map((material) => {
               const isSelected = selectedSet.has(material.id);
               const isLinked = linkedSet.has(material.id);
@@ -204,28 +199,27 @@ export function SourceTracePane({
                   ref={(node) => {
                     cardRefs.current[`mat-${material.id}`] = node;
                   }}
-                  className={`rounded-xl border p-3.5 transition-all duration-200 ${
+                  className={`border-l-2 px-4 py-4 transition-colors ${
                     isHighlighted
-                      ? 'border-indigo-500 bg-indigo-50/70 shadow-md ring-2 ring-indigo-300'
+                      ? 'border-l-[#016a71] bg-[#f2ede4]'
                       : isSelected
-                        ? 'border-indigo-200 bg-white hover:border-indigo-300'
-                        : 'border-slate-200 bg-slate-50/60 opacity-85 hover:border-slate-300 hover:opacity-100'
+                        ? 'border-l-transparent bg-transparent hover:bg-[#f4f1ea]/50'
+                        : 'border-l-transparent bg-[#faf8f5]/60 opacity-75 hover:opacity-100'
                   }`}
                 >
-                  {/* Top row: Checkbox + Citation badges + Source badge */}
                   <div className="flex items-start gap-2.5">
                     <button
                       type="button"
                       onClick={() => onToggleMaterial(material.id)}
                       aria-label={isSelected ? '取消勾选该素材' : '勾选该素材作为参考'}
                       aria-pressed={isSelected}
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
                         isSelected
-                          ? 'border-indigo-600 bg-indigo-600 text-white'
-                          : 'border-slate-300 bg-white text-transparent hover:border-indigo-400'
+                          ? 'border-[#27251e] bg-[#27251e] text-[#faf8f5]'
+                          : 'border-[#d1d1cd] bg-[#fdfbfa] text-transparent hover:border-[#72706b]'
                       }`}
                     >
-                      <Check className="h-3 w-3 stroke-[3]" />
+                      <Check className="h-3 w-3 stroke-[2.5]" />
                     </button>
 
                     <div className="min-w-0 flex-1">
@@ -233,75 +227,72 @@ export function SourceTracePane({
                         {matCitations.map((c) => (
                           <span
                             key={c.ref_index}
-                            className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${
                               activeRefIndex === c.ref_index
-                                ? 'bg-indigo-600 text-white shadow-sm'
-                                : 'bg-indigo-100 text-indigo-700'
+                                ? 'bg-[#016a71] text-[#faf8f5]'
+                                : 'bg-[#27251e] text-[#faf8f5]'
                             }`}
                           >
                             [{c.ref_index}]
                           </span>
                         ))}
 
-                        <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                        <span className="inline-flex items-center rounded-full border border-[#d1d1cd] bg-[#f2efe9] px-2 py-0.5 text-[11px] font-normal text-[#72706b]">
                           {material.source_name || '未知来源'}
                         </span>
 
                         {isLinked && (
-                          <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          <span className="inline-flex items-center rounded-full border border-[#d1d1cd] bg-[#faf8f5] px-2 py-0.5 text-[11px] font-normal text-[#27251e]">
                             本话题关联
                           </span>
                         )}
 
                         {material.is_manual && (
-                          <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                          <span className="inline-flex items-center rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal text-[#72706b]">
                             手动补料
                           </span>
                         )}
 
-                        <span className="ml-auto text-[11px] text-slate-400">
+                        <span className="ml-auto text-[11px] font-normal text-[#92918b] tabular-nums">
                           {formatShortTime(material.published_at || material.fetched_at)}
                         </span>
                       </div>
 
-                      <h3 className="mt-1.5 text-sm font-semibold leading-snug text-slate-900">
+                      <h3 className="mt-1.5 text-[14px] font-medium leading-[1.43] text-[#27251e]">
                         {material.title}
                       </h3>
 
-                      {/* Highlighted citation snippet if cited */}
                       {matCitations.length > 0 && matCitations[0].snippet && (
-                        <div className="mt-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-1.5 text-xs leading-relaxed text-indigo-950">
-                          <span className="font-semibold text-indigo-700">
+                        <div className="mt-2 rounded-[10px] border border-[#e5e3de] bg-[#f4f1ea] px-3 py-2 text-[12px] leading-[1.5] text-[#27251e]">
+                          <span className="font-medium text-[#72706b]">
                             正文引用锚点：
                           </span>
                           {matCitations[0].snippet}
                         </div>
                       )}
 
-                      {/* Summary / Expandable full content */}
-                      <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                      <p className="mt-2 text-[13px] font-normal leading-[1.55] text-[#72706b]">
                         {isExpanded
                           ? material.content || material.summary
                           : material.summary || material.content.slice(0, 130)}
                       </p>
 
-                      {/* Footer links */}
-                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
                         <div className="flex items-center gap-3">
                           {material.url ? (
                             <a
                               href={material.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                              className="inline-flex items-center gap-1 text-[12px] font-normal text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                               核验原文链接
                             </a>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                            <span className="inline-flex items-center gap-1 text-[12px] font-normal text-[#92918b]">
                               <Link2 className="h-3.5 w-3.5" />
-                              纯文本录入（无外链）
+                              纯文本录入
                             </span>
                           )}
                         </div>
@@ -310,7 +301,7 @@ export function SourceTracePane({
                           <button
                             type="button"
                             onClick={() => toggleExpand(material.id)}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                            className="inline-flex items-center gap-1 text-[12px] font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
                           >
                             {isExpanded ? (
                               <>
@@ -319,7 +310,7 @@ export function SourceTracePane({
                               </>
                             ) : (
                               <>
-                                展开原文核对
+                                展开原文
                                 <ChevronDown className="h-3.5 w-3.5" />
                               </>
                             )}
@@ -332,7 +323,6 @@ export function SourceTracePane({
               );
             })}
 
-            {/* Citations whose material_id wasn't in availableMaterials (e.g. historical article) */}
             {orphanCitations.map((citation) => {
               const isHighlighted = activeRefIndex === citation.ref_index;
               return (
@@ -341,34 +331,34 @@ export function SourceTracePane({
                   ref={(node) => {
                     cardRefs.current[`orphan-${citation.ref_index}`] = node;
                   }}
-                  className={`rounded-xl border p-3.5 transition-all ${
+                  className={`border-l-2 px-4 py-4 transition-colors ${
                     isHighlighted
-                      ? 'border-indigo-500 bg-indigo-50/70 shadow-md ring-2 ring-indigo-300'
-                      : 'border-slate-200 bg-white'
+                      ? 'border-l-[#016a71] bg-[#f2ede4]'
+                      : 'border-l-transparent bg-transparent'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${
                         isHighlighted
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-indigo-100 text-indigo-700'
+                          ? 'bg-[#016a71] text-[#faf8f5]'
+                          : 'bg-[#27251e] text-[#faf8f5]'
                       }`}
                     >
                       [{citation.ref_index}]
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                    <span className="rounded-full border border-[#d1d1cd] bg-[#f2efe9] px-2 py-0.5 text-[11px] font-normal text-[#72706b]">
                       {citation.source_name}
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
-                      历史归档来源
+                    <span className="rounded-full border border-[#e5e3de] bg-[#faf8f5] px-2 py-0.5 text-[11px] font-normal text-[#92918b]">
+                      归档来源
                     </span>
                   </div>
-                  <h3 className="mt-1.5 text-sm font-semibold text-slate-900">
+                  <h3 className="mt-1.5 text-[14px] font-medium leading-[1.43] text-[#27251e]">
                     {citation.title}
                   </h3>
                   {citation.snippet && (
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                    <p className="mt-1.5 text-[13px] font-normal leading-[1.55] text-[#72706b]">
                       {citation.snippet}
                     </p>
                   )}
@@ -377,7 +367,7 @@ export function SourceTracePane({
                       href={citation.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                      className="mt-2 inline-flex items-center gap-1 text-[12px] font-normal text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       核验原文链接
@@ -386,7 +376,7 @@ export function SourceTracePane({
                 </div>
               );
             })}
-          </>
+          </div>
         )}
       </div>
     </div>

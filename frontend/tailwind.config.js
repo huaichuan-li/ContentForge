@@ -5,14 +5,12 @@ export default {
     extend: {
       fontFamily: {
         sans: [
+          'Inter',
           '"PingFang SC"',
           '"Hiragino Sans GB"',
           '"Microsoft YaHei"',
-          '"Noto Sans SC"',
-          'Inter',
           'ui-sans-serif',
           'system-ui',
-          '-apple-system',
           'sans-serif',
         ],
         mono: [
@@ -26,7 +24,18 @@ export default {
         ],
       },
       colors: {
-        canvas: '#F8FAFC',
+        parchment: '#faf8f5',
+        'soft-paper': '#fdfbfa',
+        rail: '#f4f1ea',
+        'warm-mist': '#d1d1cd',
+        ash: '#92918b',
+        graphite: '#72706b',
+        ink: '#27251e',
+        'pure-black': '#000000',
+        'deep-teal': '#016a71',
+      },
+      boxShadow: {
+        subtle: '0 1px 2px 0 rgba(0, 0, 0, 0.08)',
       },
     },
   },

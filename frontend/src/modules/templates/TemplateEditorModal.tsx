@@ -83,9 +83,9 @@ export function TemplateEditorModal({
           <div>
             {initialTemplate && onDelete ? (
               <Button
-                variant="ghost"
+                variant="danger"
                 size="sm"
-                icon={<Trash2 className="h-4 w-4 text-rose-500" />}
+                icon={<Trash2 className="h-4 w-4" />}
                 loading={deleting}
                 disabled={submitting}
                 onClick={() => void handleDeleteClick()}
@@ -119,15 +119,17 @@ export function TemplateEditorModal({
         ) : null}
 
         {initialTemplate?.extraction_rationale ? (
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
+          <div className="rounded-[16px] border border-[#d1d1cd] bg-[#f4f1ea] p-4">
             <div className="mb-1 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-600" />
-              <span className="text-xs font-semibold text-indigo-900">AI 拆解依据（提炼留档）</span>
+              <Sparkles className="h-4 w-4 text-[#72706b]" />
+              <span className="text-[12px] font-medium text-[#27251e]">
+                AI 拆解依据（提炼留档）
+              </span>
               {initialTemplate.source_article_id ? (
-                <Badge variant="indigo">源自回流稿件 #{initialTemplate.source_article_id}</Badge>
+                <Badge variant="slate">源自回流稿件 #{initialTemplate.source_article_id}</Badge>
               ) : null}
             </div>
-            <p className="text-xs leading-relaxed text-indigo-900/90">
+            <p className="text-[12px] leading-[1.55] text-[#72706b]">
               {initialTemplate.extraction_rationale}
             </p>
           </div>

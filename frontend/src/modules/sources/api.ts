@@ -11,11 +11,22 @@ import type {
   EnhancedFetchResult,
   EnhancedManualMaterialResult,
   EnrichedSource,
+  EnrichMaterialResult,
+  FetchMode,
+  FetchRunHistoryItem,
   ListMaterialsParams,
   ListSourcesParams,
   MaterialToTopicResult,
+  MaterialUpdatePayload,
+  OpmlExportResult,
+  OpmlImportPayload,
+  OpmlImportResult,
   ParseUrlResult,
+  PerSourceFetchResult,
   SchedulerStatus,
+  SingleFetchStatus,
+  SourceHealth,
+  SourceHealthSummary,
   TestFeedResult,
 } from './types';
 import { extractDomain } from './utils';
@@ -29,6 +40,8 @@ export interface ApiResult<T> {
 
 let mockSourcesStore: Source[] | null = null;
 let mockMaterialsStore: Material[] | null = null;
+const mockSourceHealthMap = new Map<number, SourceHealth>();
+const mockFetchHistory: FetchRunHistoryItem[] = [];
 let mockSchedulerState: SchedulerStatus = {
   enabled: false,
   tick_seconds: 300,
@@ -43,6 +56,20 @@ function getMockSources(): Source[] {
       ...item,
       tags: [...item.tags],
     }));
+    const now = new Date().toISOString();
+    mockSourcesStore.forEach((src, index) => {
+      if (src.source_type === 'rss' && index < 3) {
+        mockSourceHealthMap.set(src.id, {
+          last_status: index === 0 ? 'live' : index === 1 ? 'not_modified' : 'live',
+          last_error: null,
+          consecutive_failures: 0,
+          last_duration_ms: 420 + index * 135,
+          last_fetched_count: index === 1 ? 0 : 4,
+          last_inserted_count: index === 1 ? 0 : 2,
+          last_checked_at: src.last_fetched_at ?? now,
+        });
+      }
+    });
   }
   return mockSourcesStore;
 }
@@ -59,6 +86,13 @@ function getMockMaterials(): Material[] {
 
 function nextId(items: ReadonlyArray<{ id: number }>): number {
   return items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+}
+
+function recordMockRun(item: FetchRunHistoryItem): void {
+  mockFetchHistory.unshift(item);
+  if (mockFetchHistory.length > 30) {
+    mockFetchHistory.length = 30;
+  }
 }
 
 const TRACKING_PARAMS = new Set([
@@ -97,7 +131,8 @@ function normalizeUrlForMock(raw: string): string {
 }
 
 function normalizeTitleForMock(title: string): string {
-  return title
+  const stripped = title.replace(/^(?:【[^】]+】|\[[^\]]+\]|（[^）]+）|快讯[:：]|重磅[:：]|breaking[:：])\s*/i, '');
+  return stripped
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, '');
 }
@@ -124,12 +159,15 @@ function calcTitleSimilarity(a: string, b: string): number {
 function enrichMockSource(source: Source): EnrichedSource {
   const materials = getMockMaterials();
   const materialCount = materials.filter((item) => item.source_id === source.id).length;
+  const health = mockSourceHealthMap.get(source.id) ?? null;
+
   if (source.source_type !== 'rss' || !source.is_active) {
     return {
       ...source,
       material_count: materialCount,
       next_fetch_at: null,
       is_due: false,
+      health,
     };
   }
   const nowMs = Date.now();
@@ -139,6 +177,7 @@ function enrichMockSource(source: Source): EnrichedSource {
       material_count: materialCount,
       next_fetch_at: new Date(nowMs).toISOString(),
       is_due: true,
+      health,
     };
   }
   const lastMs = new Date(source.last_fetched_at).getTime();
@@ -148,6 +187,7 @@ function enrichMockSource(source: Source): EnrichedSource {
     material_count: materialCount,
     next_fetch_at: new Date(nextMs).toISOString(),
     is_due: nextMs <= nowMs,
+    health,
   };
 }
 
@@ -181,7 +221,11 @@ export async function listSources(
     const enriched = getMockSources()
       .map(enrichMockSource)
       .filter((item) => {
-        if (params?.sourceType && params.sourceType !== 'all' && item.source_type !== params.sourceType) {
+        if (
+          params?.sourceType &&
+          params.sourceType !== 'all' &&
+          item.source_type !== params.sourceType
+        ) {
           return false;
         }
         if (
@@ -192,7 +236,9 @@ export async function listSources(
           return false;
         }
         if (keyword) {
-          const hay = [item.name, item.ip_topic, item.url, item.tags.join(' ')].join(' ').toLowerCase();
+          const hay = [item.name, item.ip_topic, item.url, item.tags.join(' ')]
+            .join(' ')
+            .toLowerCase();
           return hay.includes(keyword);
         }
         return true;
@@ -289,6 +335,7 @@ export async function deleteSource(sourceId: number): Promise<ApiResult<{ delete
       if (idx >= 0) {
         store.splice(idx, 1);
       }
+      mockSourceHealthMap.delete(sourceId);
       return { deleted: true };
     },
     {
@@ -315,6 +362,158 @@ export async function toggleSource(sourceId: number): Promise<ApiResult<Enriched
       method: 'PATCH',
     },
   );
+}
+
+export async function getHealthSummary(): Promise<ApiResult<SourceHealthSummary>> {
+  return apiRequestWithFallback<SourceHealthSummary>('/sources/health-summary', () => {
+    const rssSources = getMockSources().filter((src) => src.source_type === 'rss');
+    let healthyCount = 0;
+    let failingCount = 0;
+    let untestedCount = 0;
+
+    for (const src of rssSources) {
+      const health = mockSourceHealthMap.get(src.id);
+      if (!health) {
+        untestedCount += 1;
+      } else if (health.last_status === 'failed') {
+        failingCount += 1;
+      } else {
+        healthyCount += 1;
+      }
+    }
+
+    return {
+      total_rss: rssSources.length,
+      healthy_count: healthyCount,
+      failing_count: failingCount,
+      untested_count: untestedCount,
+      recent_runs: [...mockFetchHistory],
+    };
+  });
+}
+
+export async function importOpmlSources(
+  payload: OpmlImportPayload,
+): Promise<ApiResult<OpmlImportResult>> {
+  return apiRequestWithFallback<OpmlImportResult>(
+    '/sources/opml/import',
+    () => {
+      const xml = payload.opml_xml.trim();
+      const outlineRegex = /<outline\b([^>]+)\/?>/gi;
+      const attrRegex = /([a-zA-Z0-9_-]+)\s*=\s*["']([^"']*)["']/g;
+
+      const store = getMockSources();
+      const existingNormUrls = new Set(
+        store.filter((s) => s.url).map((s) => normalizeUrlForMock(s.url)),
+      );
+
+      let totalFound = 0;
+      const imported: EnrichedSource[] = [];
+      const skippedUrls: string[] = [];
+      const now = new Date().toISOString();
+
+      let match: RegExpExecArray | null = outlineRegex.exec(xml);
+      while (match !== null) {
+        const attrs: Record<string, string> = {};
+        let attrMatch: RegExpExecArray | null = attrRegex.exec(match[1]);
+        while (attrMatch !== null) {
+          attrs[attrMatch[1].toLowerCase()] = attrMatch[2].trim();
+          attrMatch = attrRegex.exec(match[1]);
+        }
+        const xmlUrl = attrs.xmlurl || '';
+        if (xmlUrl) {
+          totalFound += 1;
+          let isValidHttpUrl = false;
+          try {
+            const parsedUrl = new URL(xmlUrl);
+            isValidHttpUrl =
+              (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+              Boolean(parsedUrl.hostname);
+          } catch {
+            isValidHttpUrl = false;
+          }
+          if (!isValidHttpUrl) {
+            skippedUrls.push(xmlUrl);
+          } else {
+            const norm = normalizeUrlForMock(xmlUrl);
+            if (existingNormUrls.has(norm)) {
+              skippedUrls.push(xmlUrl);
+            } else {
+              existingNormUrls.add(norm);
+              const created: Source = {
+                id: nextId(store),
+                name: attrs.title || attrs.text || extractDomain(xmlUrl) || 'OPML 导入源',
+                source_type: 'rss',
+                url: xmlUrl,
+                fetch_interval_minutes: payload.default_interval_minutes ?? 360,
+                tags: ['OPML导入'],
+                ip_topic: payload.default_ip_topic?.trim() || 'AI 提效实战派',
+                weight: payload.default_weight ?? 7,
+                is_active: true,
+                last_fetched_at: null,
+                created_at: now,
+                updated_at: now,
+              };
+              store.unshift(created);
+              imported.push(enrichMockSource(created));
+            }
+          }
+        }
+        match = outlineRegex.exec(xml);
+      }
+
+      return {
+        total_found: totalFound,
+        imported_count: imported.length,
+        skipped_count: skippedUrls.length,
+        sources: imported,
+        skipped_urls: skippedUrls,
+      };
+    },
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function exportOpmlSources(): Promise<ApiResult<OpmlExportResult>> {
+  return apiRequestWithFallback<OpmlExportResult>('/sources/opml/export', () => {
+    const rssSources = getMockSources().filter((src) => src.source_type === 'rss' && src.url);
+    const esc = (v: string): string =>
+      v
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const outlines = rssSources
+      .map(
+        (src) =>
+          `      <outline type="rss" text="${esc(src.name)}" title="${esc(src.name)}" xmlUrl="${esc(
+            src.url,
+          )}" />`,
+      )
+      .join('\n');
+    const opmlXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<opml version="2.0">',
+      '  <head>',
+      '    <title>ContentForge RSS Subscriptions</title>',
+      '  </head>',
+      '  <body>',
+      '    <outline text="ContentForge 信息源" title="ContentForge 信息源">',
+      outlines,
+      '    </outline>',
+      '  </body>',
+      '</opml>',
+    ].join('\n');
+
+    return {
+      filename: 'contentforge-sources.opml',
+      opml_xml: opmlXml,
+      source_count: rssSources.length,
+    };
+  });
 }
 
 export async function testRssFeed(url: string): Promise<ApiResult<TestFeedResult>> {
@@ -377,6 +576,9 @@ export async function fetchSourceNow(sourceId: number): Promise<ApiResult<Enhanc
       const materials = getMockMaterials();
       const source = sources.find((item) => item.id === sourceId);
       const now = new Date().toISOString();
+      const isMockScheme = Boolean(source?.url.startsWith('mock://'));
+      const fetchMode: FetchMode = isMockScheme ? 'fallback' : 'live';
+
       if (source) {
         source.last_fetched_at = now;
         source.updated_at = now;
@@ -417,6 +619,29 @@ export async function fetchSourceNow(sourceId: number): Promise<ApiResult<Enhanc
         },
       ];
 
+      const durationMs = 460;
+      mockSourceHealthMap.set(sourceId, {
+        last_status: isMockScheme ? 'fallback' : 'live',
+        last_error: null,
+        consecutive_failures: 0,
+        last_duration_ms: durationMs,
+        last_fetched_count: 3,
+        last_inserted_count: 1,
+        last_checked_at: now,
+      });
+      recordMockRun({
+        timestamp: now,
+        scope: 'single',
+        source_id: sourceId,
+        source_name: source?.name ?? `源 #${sourceId}`,
+        fetch_mode: fetchMode,
+        fetched_count: 3,
+        inserted_count: 1,
+        deduplicated_count: 2,
+        duration_ms: durationMs,
+        error_message: null,
+      });
+
       return {
         source_id: sourceId,
         fetched_count: 3,
@@ -424,7 +649,8 @@ export async function fetchSourceNow(sourceId: number): Promise<ApiResult<Enhanc
         deduplicated_count: 2,
         url_dedup_count: 1,
         title_dedup_count: 1,
-        fetch_mode: 'fallback',
+        fetch_mode: fetchMode,
+        duration_ms: durationMs,
         dedup_details: dedupDetails,
         materials: [newMaterial],
         error_message: null,
@@ -446,11 +672,14 @@ export async function fetchAllSources(): Promise<ApiResult<EnhancedFetchResult>>
       const activeRss = sources.filter((item) => item.is_active && item.source_type === 'rss');
       const createdList: Material[] = [];
       const dedupDetails: DedupDetailItem[] = [];
+      const perResults: PerSourceFetchResult[] = [];
 
       activeRss.forEach((src, index) => {
         src.last_fetched_at = now;
         src.updated_at = now;
         const existing = materials.find((m) => m.source_id === src.id) ?? materials[0];
+        let insertedHere = 0;
+        let dedupHere = 0;
         if (index < 2) {
           const item: Material = {
             id: nextId(materials),
@@ -468,6 +697,7 @@ export async function fetchAllSources(): Promise<ApiResult<EnhancedFetchResult>>
           };
           materials.unshift(item);
           createdList.push(item);
+          insertedHere = 1;
         }
         if (existing) {
           dedupDetails.push({
@@ -477,22 +707,67 @@ export async function fetchAllSources(): Promise<ApiResult<EnhancedFetchResult>>
             similarity: index % 2 === 0 ? null : 0.89,
             matched_title: existing.title,
           });
+          dedupHere = 1;
         }
+        const mode: SingleFetchStatus = src.url.startsWith('mock://')
+          ? 'fallback'
+          : insertedHere === 0 && dedupHere === 0
+            ? 'not_modified'
+            : 'live';
+        const duration = 350 + index * 110;
+        mockSourceHealthMap.set(src.id, {
+          last_status: mode,
+          last_error: null,
+          consecutive_failures: 0,
+          last_duration_ms: duration,
+          last_fetched_count: insertedHere + dedupHere,
+          last_inserted_count: insertedHere,
+          last_checked_at: now,
+        });
+        perResults.push({
+          source_id: src.id,
+          source_name: src.name,
+          fetched_count: insertedHere + dedupHere,
+          inserted_count: insertedHere,
+          deduplicated_count: dedupHere,
+          url_dedup_count: index % 2 === 0 ? dedupHere : 0,
+          title_dedup_count: index % 2 === 0 ? 0 : dedupHere,
+          fetch_mode: mode,
+          error_message: null,
+          duration_ms: duration,
+        });
       });
 
       const urlDedupCount = dedupDetails.filter((d) => d.reason === 'url').length;
       const titleDedupCount = dedupDetails.filter((d) => d.reason === 'title_similarity').length;
+      const totalDuration = 820;
+
+      recordMockRun({
+        timestamp: now,
+        scope: 'fetch_all',
+        source_id: null,
+        source_name: `全部启用 RSS 源 (${activeRss.length})`,
+        fetch_mode: 'live',
+        fetched_count: createdList.length + dedupDetails.length,
+        inserted_count: createdList.length,
+        deduplicated_count: dedupDetails.length,
+        duration_ms: totalDuration,
+        error_message: null,
+      });
 
       return {
         sources_processed: activeRss.length,
+        failed_sources_count: 0,
+        duration_ms: totalDuration,
         fetched_count: createdList.length + dedupDetails.length,
         inserted_count: createdList.length,
         deduplicated_count: dedupDetails.length,
         url_dedup_count: urlDedupCount,
         title_dedup_count: titleDedupCount,
-        fetch_mode: 'fallback',
+        fetch_mode: 'live',
         dedup_details: dedupDetails,
         materials: createdList,
+        results: perResults,
         error_message: null,
       };
     },
@@ -512,6 +787,7 @@ export async function fetchDueSources(): Promise<ApiResult<EnhancedFetchResult>>
       const dueSources = sources.filter((src) => enrichMockSource(src).is_due);
       const createdList: Material[] = [];
       const dedupDetails: DedupDetailItem[] = [];
+      const perResults: PerSourceFetchResult[] = [];
 
       dueSources.forEach((src, index) => {
         src.last_fetched_at = now;
@@ -534,6 +810,7 @@ export async function fetchDueSources(): Promise<ApiResult<EnhancedFetchResult>>
         createdList.push(item);
 
         const existing = materials.find((m) => m.source_id === src.id && m.id !== item.id);
+        let dedupHere = 0;
         if (existing) {
           dedupDetails.push({
             title: existing.title,
@@ -542,27 +819,74 @@ export async function fetchDueSources(): Promise<ApiResult<EnhancedFetchResult>>
             similarity: null,
             matched_title: existing.title,
           });
+          dedupHere = 1;
         }
+        const duration = 410 + index * 90;
+        mockSourceHealthMap.set(src.id, {
+          last_status: 'live',
+          last_error: null,
+          consecutive_failures: 0,
+          last_duration_ms: duration,
+          last_fetched_count: 1 + dedupHere,
+          last_inserted_count: 1,
+          last_checked_at: now,
+        });
+        perResults.push({
+          source_id: src.id,
+          source_name: src.name,
+          fetched_count: 1 + dedupHere,
+          inserted_count: 1,
+          deduplicated_count: dedupHere,
+          url_dedup_count: dedupHere,
+          title_dedup_count: 0,
+          fetch_mode: 'live',
+          error_message: null,
+          duration_ms: duration,
+        });
       });
 
-      mockSchedulerState = {
-        ...mockSchedulerState,
-        due_sources_count: 0,
-        last_run_at: now,
-        last_run_summary: `到期 ${dueSources.length} 源 · 新增 ${createdList.length} 条 · 去重 ${dedupDetails.length} 条`,
-      };
-
-      return {
+      const summaryObj = {
         due_count: dueSources.length,
         sources_processed: dueSources.length,
         fetched_count: createdList.length + dedupDetails.length,
         inserted_count: createdList.length,
         deduplicated_count: dedupDetails.length,
+        failed_sources_count: 0,
+      };
+      mockSchedulerState = {
+        ...mockSchedulerState,
+        due_sources_count: 0,
+        last_run_at: now,
+        last_run_summary: summaryObj,
+      };
+
+      recordMockRun({
+        timestamp: now,
+        scope: 'fetch_due',
+        source_id: null,
+        source_name: `到期 RSS 源 (${dueSources.length})`,
+        fetch_mode: dueSources.length > 0 ? 'live' : 'not_modified',
+        fetched_count: createdList.length + dedupDetails.length,
+        inserted_count: createdList.length,
+        deduplicated_count: dedupDetails.length,
+        duration_ms: 520,
+        error_message: null,
+      });
+
+      return {
+        due_count: dueSources.length,
+        sources_processed: dueSources.length,
+        failed_sources_count: 0,
+        duration_ms: 520,
+        fetched_count: createdList.length + dedupDetails.length,
+        inserted_count: createdList.length,
+        deduplicated_count: dedupDetails.length,
         url_dedup_count: dedupDetails.length,
         title_dedup_count: 0,
-        fetch_mode: 'fallback',
+        fetch_mode: dueSources.length > 0 ? 'live' : 'not_modified',
         dedup_details: dedupDetails,
         materials: createdList,
+        results: perResults,
         error_message: null,
       };
     },
@@ -687,7 +1011,7 @@ export async function parseWebpageUrl(url: string): Promise<ApiResult<ParseUrlRe
         url: trimmed,
         title: `【网页解析示例】来自 ${domain} 的一线 AI 实践拆解`,
         summary:
-          '演示模式已自动提取网页标题、正文主体段落、来源域名与候选标签；连接在线后端后将实时抓取并解析真实网页 HTML。',
+          '演示模式已自动提取网页标题、正文主体段落、来源域名与候选标签；连接在线后端后将实时抓取并解析真实网页 HTML（支持公众号正文提取）。',
         content:
           `原始链接：${trimmed}\n\n1. 核心事实：团队通过建立“信源采集 → 去重素材池 → 结构化模板 → 人工精修”四步流水线，将每周图文产出稳定在 5 篇以上。\n\n2. 关键经验：在非 RSS 场景（如邮件 Newsletter、公众号网页或行业研报页）下，使用网页链接自动解析 + 手动正文补录，可确保每篇成稿都具备可溯源的一手事实依据。`,
         source_name: domain || '网页解析',
@@ -727,17 +1051,19 @@ export async function createManualMaterial(
         }
       }
 
-      for (const item of materials) {
-        const sim = calcTitleSimilarity(payload.title, item.title);
-        if (sim >= 0.85) {
-          return {
-            material: item,
-            created_topic_id: payload.create_topic_directly ? 1 : null,
-            deduplicated: true,
-            dedup_reason: 'title_similarity',
-            dedup_similarity: Number(sim.toFixed(2)),
-            matched_title: item.title,
-          };
+      if (payload.title.trim()) {
+        for (const item of materials) {
+          const sim = calcTitleSimilarity(payload.title, item.title);
+          if (sim >= 0.85) {
+            return {
+              material: item,
+              created_topic_id: payload.create_topic_directly ? 1 : null,
+              deduplicated: true,
+              dedup_reason: 'title_similarity',
+              dedup_similarity: Number(sim.toFixed(2)),
+              matched_title: item.title,
+            };
+          }
         }
       }
 
@@ -779,6 +1105,76 @@ export async function createManualMaterial(
     {
       method: 'POST',
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function updateMaterial(
+  materialId: number,
+  payload: MaterialUpdatePayload,
+): Promise<ApiResult<Material>> {
+  return apiRequestWithFallback<Material>(
+    `/sources/materials/${materialId}`,
+    () => {
+      const store = getMockMaterials();
+      const idx = store.findIndex((item) => item.id === materialId);
+      if (idx < 0) {
+        throw new Error(`未找到 ID 为 ${materialId} 的素材`);
+      }
+      const existing = store[idx];
+      const updated: Material = {
+        ...existing,
+        title: payload.title !== undefined ? payload.title.trim() : existing.title,
+        url: payload.url !== undefined ? payload.url.trim() : existing.url,
+        summary: payload.summary !== undefined ? payload.summary.trim() : existing.summary,
+        content: payload.content !== undefined ? payload.content.trim() : existing.content,
+        source_name:
+          payload.source_name !== undefined ? payload.source_name.trim() : existing.source_name,
+        tags: payload.tags !== undefined ? [...payload.tags] : existing.tags,
+      };
+      store[idx] = updated;
+      return updated;
+    },
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function enrichMaterialContent(
+  materialId: number,
+): Promise<ApiResult<EnrichMaterialResult>> {
+  return apiRequestWithFallback<EnrichMaterialResult>(
+    `/sources/materials/${materialId}/enrich-content`,
+    () => {
+      const store = getMockMaterials();
+      const target = store.find((item) => item.id === materialId);
+      if (!target) {
+        throw new Error(`未找到 ID 为 ${materialId} 的素材`);
+      }
+      if (!target.url) {
+        return {
+          material: target,
+          enriched: false,
+          added_chars: 0,
+          error: '该素材未配置原文 URL，无法抓取全文',
+        };
+      }
+      const extraText =
+        '\n\n【全文补全段落】结合原文完整上下文补充：作者列出了详细的实测步骤、参数配置与成本对比，强调在生产环境中应保留人工核验与引用溯源机制，避免盲目全自动生成带来的事实偏差。';
+      const beforeLen = target.content.length;
+      target.content = `${target.content}${extraText}`;
+      const addedChars = target.content.length - beforeLen;
+      return {
+        material: { ...target },
+        enriched: true,
+        added_chars: addedChars,
+        error: null,
+      };
+    },
+    {
+      method: 'POST',
     },
   );
 }

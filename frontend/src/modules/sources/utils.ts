@@ -1,33 +1,7 @@
+import type { BadgeVariant } from '@/shared/components/ui';
 import type { DedupReason, FetchMode, RecommendedFeedPreset } from './types';
 
 export const RECOMMENDED_RSS_PRESETS: RecommendedFeedPreset[] = [
-  {
-    name: 'OpenAI News',
-    url: 'https://openai.com/news/rss.xml',
-    tags: ['大模型', '模型发布', 'Agent'],
-    ip_topic: 'AI 提效实战派',
-    weight: 10,
-    fetch_interval_minutes: 180,
-    description: '一手模型发布与安全研究公告',
-  },
-  {
-    name: 'Anthropic News',
-    url: 'https://www.anthropic.com/news/rss.xml',
-    tags: ['Agent', 'MCP', '编程助手'],
-    ip_topic: 'AI 提效实战派',
-    weight: 9,
-    fetch_interval_minutes: 240,
-    description: 'Claude、MCP 与工程实践更新',
-  },
-  {
-    name: 'Hacker News · AI',
-    url: 'https://hnrss.org/newest?q=LLM+OR+Agent',
-    tags: ['开源', '工程实战', '开发者'],
-    ip_topic: 'AI 提效实战派',
-    weight: 7,
-    fetch_interval_minutes: 180,
-    description: '一线开发者实时讨论与开源项目',
-  },
   {
     name: '少数派 · 效率工作流',
     url: 'https://sspai.com/feed',
@@ -35,7 +9,43 @@ export const RECOMMENDED_RSS_PRESETS: RecommendedFeedPreset[] = [
     ip_topic: 'AI 提效实战派',
     weight: 8,
     fetch_interval_minutes: 360,
-    description: '中文效率工具测评与个人工作流',
+    description: '中文效率工具测评、工作流与数码实战',
+  },
+  {
+    name: '阮一峰的网络日志',
+    url: 'https://www.ruanyifeng.com/blog/atom.xml',
+    tags: ['科技周刊', '工程视野', 'AI动态'],
+    ip_topic: 'AI 提效实战派',
+    weight: 9,
+    fetch_interval_minutes: 360,
+    description: '高质量中文科技周刊与工程技术精选',
+  },
+  {
+    name: 'Hacker News · AI & Agent',
+    url: 'https://hnrss.org/newest?q=LLM+OR+Agent',
+    tags: ['开源', '工程实战', 'Agent'],
+    ip_topic: 'AI 提效实战派',
+    weight: 8,
+    fetch_interval_minutes: 180,
+    description: '一线开发者实时讨论、开源项目与工程复盘',
+  },
+  {
+    name: 'Hugging Face Blog',
+    url: 'https://huggingface.co/blog/feed.xml',
+    tags: ['开源模型', '大模型', '技术拆解'],
+    ip_topic: 'AI 提效实战派',
+    weight: 9,
+    fetch_interval_minutes: 240,
+    description: '开源大模型、评测基准与工程教程一手源',
+  },
+  {
+    name: 'OpenAI News',
+    url: 'https://openai.com/news/rss.xml',
+    tags: ['大模型', '模型发布', 'Agent'],
+    ip_topic: 'AI 提效实战派',
+    weight: 10,
+    fetch_interval_minutes: 180,
+    description: '一手模型发布、产品更新与研究公告',
   },
 ];
 
@@ -84,6 +94,12 @@ export function formatInterval(minutes: number): string {
   return `每 ${minutes} 分钟`;
 }
 
+export function formatDurationMs(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || Number.isNaN(ms) || ms < 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 export function parseTagsInput(raw: string): string[] {
   return Array.from(
     new Set(
@@ -108,17 +124,30 @@ export function extractDomain(url: string): string {
   }
 }
 
-export function formatFetchModeLabel(mode?: FetchMode): {
+export function formatFetchModeLabel(
+  mode?: FetchMode,
+  hasFailures?: boolean,
+): {
   label: string;
-  variant: 'emerald' | 'sky' | 'amber';
+  variant: BadgeVariant;
 } {
-  if (mode === 'live') {
-    return { label: '实时 RSS 抓取', variant: 'emerald' };
+  switch (mode) {
+    case 'live':
+      return { label: '实时 RSS 抓取', variant: 'teal' };
+    case 'not_modified':
+      return { label: '无新更新（304 缓存命中）', variant: 'slate' };
+    case 'failed':
+      return { label: '抓取失败（未写入假数据）', variant: 'rose' };
+    case 'mixed':
+      if (hasFailures === false) {
+        return { label: '混合结果（实时 + 304/缓存）', variant: 'slate' };
+      }
+      return { label: '部分成功（含失败源）', variant: 'rose' };
+    case 'fallback':
+      return { label: 'Mock 演示源', variant: 'slate' };
+    default:
+      return { label: '实时 RSS 抓取', variant: 'teal' };
   }
-  if (mode === 'mixed') {
-    return { label: '混合模式（实时 + 兜底）', variant: 'sky' };
-  }
-  return { label: '离线 / 兜底示例', variant: 'amber' };
 }
 
 export function formatDedupReason(
@@ -148,12 +177,15 @@ export function formatSchedulerSummary(
   const dedup =
     typeof summary.deduplicated_count === 'number' ? summary.deduplicated_count : null;
   const fetched = typeof summary.fetched_count === 'number' ? summary.fetched_count : null;
+  const failed =
+    typeof summary.failed_sources_count === 'number' ? summary.failed_sources_count : null;
   if (inserted !== null && dedup !== null) {
     const parts: string[] = [];
     if (due !== null) parts.push(`到期 ${due} 源`);
     if (fetched !== null) parts.push(`扫描 ${fetched} 条`);
     parts.push(`新增 ${inserted} 条`);
     parts.push(`去重 ${dedup} 条`);
+    if (failed !== null && failed > 0) parts.push(`失败 ${failed} 源`);
     return parts.join(' · ');
   }
   if (typeof summary.message === 'string') return summary.message;
@@ -166,4 +198,16 @@ export function extractFirstNonEmptyLine(text: string): string {
     .map((l) => l.replace(/^#+\s*/, '').trim())
     .find((l) => l.length > 0);
   return line ? line.slice(0, 100) : '';
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(objectUrl);
 }

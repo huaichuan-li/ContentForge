@@ -17,7 +17,6 @@ import {
   TEMPLATE_CATEGORY_LABELS,
   TEMPLATE_STATUS_LABELS,
   type SelfRating,
-  type TemplateStatus,
   type WeeklyReviewGroup,
 } from '@/shared/types';
 
@@ -29,21 +28,22 @@ interface WeeklyReviewTabProps {
   onEditArticle: (articleId: number) => void;
 }
 
-function getTemplateStatusVariant(
-  status: TemplateStatus | null,
-): 'emerald' | 'amber' | 'slate' {
-  if (status === 'active') return 'emerald';
-  if (status === 'draft_pending') return 'amber';
-  return 'slate';
-}
-
-function getRatingVariant(
-  rating: SelfRating | null,
-): 'emerald' | 'amber' | 'rose' | 'slate' {
-  if (rating === 'good') return 'emerald';
-  if (rating === 'average') return 'amber';
-  if (rating === 'poor') return 'rose';
-  return 'slate';
+function renderRatingPill(rating: SelfRating | null) {
+  if (rating === 'good') {
+    return <Badge variant="teal">自评：{SELF_RATING_LABELS.good}</Badge>;
+  }
+  if (rating === 'poor') {
+    return (
+      <span className="inline-flex items-center rounded-full border border-[#dec7ba] bg-[#f7f0eb] px-2.5 py-0.5 text-[11px] font-medium leading-[1.43] text-[#9a3412]">
+        自评：{SELF_RATING_LABELS.poor}
+      </span>
+    );
+  }
+  return (
+    <Badge variant="default">
+      自评：{rating ? SELF_RATING_LABELS[rating] : '未自评'}
+    </Badge>
+  );
 }
 
 function formatDateCompact(iso: string): string {
@@ -63,23 +63,23 @@ export function WeeklyReviewTab({
 }: WeeklyReviewTabProps) {
   if (loading) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">
-        正在整理本周按模板分组的复盘记录...
+      <div className="rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] px-6 py-12 text-center text-[14px] font-normal text-[#72706b] shadow-subtle">
+        正在整理按模板分组的周度复盘...
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <NoticeBanner variant="info" title="轻量周度复盘原则（闭环第 8 步）">
-        不堆砌复杂统计图表，每周仅按模板浏览已发稿件与一句自评备注：表现差的模板直接去模板库切为「停用」；自身写出的高赞好文，一键送回模板库「从爆款图文提炼」，反哺沉淀新的好开头与好结构。
+      <NoticeBanner variant="info" title="轻量周度复盘">
+        按模板回顾本周已发稿件与一句自评：表现不佳的模板直接去模板库停用；自身写出的高赞好文，一键送回「写作模板」反向提炼结构资产。
       </NoticeBanner>
 
       {groups.length === 0 ? (
         <EmptyState
-          icon={<Layers className="h-5 w-5 text-slate-500" />}
-          title="本周暂无已发布的复盘稿件"
-          description="当稿件在外部公众号发布并回填发布链接（状态切为「已发」）后，将自动按所用模板归集到这里进行周度轻量复盘。"
+          icon={<Layers className="h-5 w-5 text-[#72706b]" />}
+          title="本周暂无已发复盘稿件"
+          description="当稿件在外部完成发布并回填链接（状态切为「已发」）后，将自动按所用模板归集到这里。"
         />
       ) : (
         <div className="space-y-4">
@@ -95,27 +95,27 @@ export function WeeklyReviewTab({
               <Card
                 key={groupKey}
                 padding="none"
-                className={
-                  hasPoorRating ? 'border-rose-200/90' : undefined
-                }
+                className={hasPoorRating ? 'border-[#dec7ba]' : undefined}
               >
                 {/* Template Group Header */}
-                <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-3 border-b border-[#e5e3de] bg-[#f4f1ea]/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">
+                      <h3 className="text-[16px] font-medium leading-[1.4] text-[#27251e]">
                         {group.template_name}
                       </h3>
                       {group.template_category && (
-                        <Badge variant="indigo">
+                        <Badge variant="default">
                           {TEMPLATE_CATEGORY_LABELS[group.template_category]}
                         </Badge>
                       )}
                       {group.template_status && (
                         <Badge
-                          variant={getTemplateStatusVariant(
-                            group.template_status,
-                          )}
+                          variant={
+                            group.template_status === 'active'
+                              ? 'ink'
+                              : 'default'
+                          }
                           dot
                         >
                           {TEMPLATE_STATUS_LABELS[group.template_status]}
@@ -123,17 +123,19 @@ export function WeeklyReviewTab({
                       )}
                     </div>
 
-                    {/* Compact rating summary counts ONLY (no heavy dashboard) */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                    {/* Quiet compact rating summary (strictly no charts/dashboards) */}
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] font-normal text-[#72706b] tabular-nums">
                       <span>已发 {group.articles.length} 篇</span>
-                      <span className="text-slate-300">|</span>
-                      <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                      <span className="text-[#d1d1cd]">·</span>
+                      <span className="text-[#27251e]">
                         好 {group.rating_summary.good}
                       </span>
-                      <span className="inline-flex items-center gap-1 font-medium text-amber-700">
-                        一般 {group.rating_summary.average}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-medium text-rose-700">
+                      <span>一般 {group.rating_summary.average}</span>
+                      <span
+                        className={
+                          hasPoorRating ? 'font-medium text-[#9a3412]' : undefined
+                        }
+                      >
                         差 {group.rating_summary.poor}
                       </span>
                     </div>
@@ -155,7 +157,7 @@ export function WeeklyReviewTab({
                 </div>
 
                 {/* Published Articles in this Template Group */}
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-[#e5e3de]">
                   {group.articles.map((article) => {
                     const isGood = article.self_rating === 'good';
                     return (
@@ -163,15 +165,10 @@ export function WeeklyReviewTab({
                         key={article.id}
                         className="flex flex-col gap-3 px-5 py-4 lg:flex-row lg:items-center lg:justify-between"
                       >
-                        <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="min-w-0 flex-1 space-y-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant={getRatingVariant(article.self_rating)}>
-                              自评：
-                              {article.self_rating
-                                ? SELF_RATING_LABELS[article.self_rating]
-                                : '未自评'}
-                            </Badge>
-                            <span className="text-xs text-slate-400">
+                            {renderRatingPill(article.self_rating)}
+                            <span className="text-[12px] font-normal text-[#92918b] tabular-nums">
                               更新于 {formatDateCompact(article.updated_at)}
                             </span>
                             {article.publish_url && (
@@ -179,22 +176,19 @@ export function WeeklyReviewTab({
                                 href={article.publish_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                                className="inline-flex items-center gap-1 text-[12px] font-normal text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
                               >
                                 <ExternalLink className="h-3 w-3" />
-                                查看公众号原文
+                                公众号原文
                               </a>
                             )}
                           </div>
 
-                          <p className="text-sm font-semibold text-slate-900">
+                          <p className="text-[15px] font-medium leading-[1.45] text-[#27251e]">
                             {article.title}
                           </p>
 
-                          <p className="text-xs leading-relaxed text-slate-600">
-                            <span className="font-medium text-slate-500">
-                              复盘备注：
-                            </span>
+                          <p className="border-l-2 border-[#d1d1cd] pl-3 text-[13px] font-normal leading-[1.5] text-[#72706b]">
                             {article.review_note || '暂无一句复盘备注'}
                           </p>
                         </div>
@@ -207,10 +201,10 @@ export function WeeklyReviewTab({
                             icon={<Pencil className="h-3 w-3" />}
                             onClick={() => onEditArticle(article.id)}
                           >
-                            看正文
+                            继续编辑
                           </Button>
                           <Button
-                            variant={isGood ? 'secondary' : 'outline'}
+                            variant={isGood ? 'primary' : 'outline'}
                             size="sm"
                             icon={<Sparkles className="h-3.5 w-3.5" />}
                             onClick={() => onSendArticleToExtract(article.id)}

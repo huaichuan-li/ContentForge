@@ -46,10 +46,10 @@ function renderInlineNodes(
           type="button"
           onClick={() => onCitationClick(refNum)}
           title={tooltip}
-          className={`mx-0.5 inline-flex items-center rounded px-1.5 py-0.5 align-baseline font-mono text-[11px] font-semibold transition-all ${
+          className={`mx-0.5 inline-flex items-center rounded-full border px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium transition-colors ${
             isActive
-              ? 'bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-300'
-              : 'border border-indigo-200 bg-indigo-50 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-600 hover:text-white'
+              ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+              : 'border-[#d1d1cd] bg-[#f2efe9] text-[#27251e] hover:border-[#016a71] hover:bg-[#016a71] hover:text-[#faf8f5]'
           }`}
         >
           [{refNum}]
@@ -57,7 +57,7 @@ function renderInlineNodes(
       );
     } else if (token.startsWith('**') && token.endsWith('**')) {
       nodes.push(
-        <strong key={key} className="font-semibold text-slate-900">
+        <strong key={key} className="font-medium text-[#000000]">
           {renderInlineNodes(
             token.slice(2, -2),
             citations,
@@ -71,7 +71,7 @@ function renderInlineNodes(
       nodes.push(
         <code
           key={key}
-          className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] text-slate-800"
+          className="rounded-[6px] border border-[#e5e3de] bg-[#f4f1ea] px-1.5 py-0.5 font-mono text-[13px] text-[#27251e]"
         >
           {token.slice(1, -1)}
         </code>,
@@ -86,14 +86,14 @@ function renderInlineNodes(
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-indigo-600 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-800"
+          className="text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
         >
           {label}
         </a>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       nodes.push(
-        <em key={key} className="italic text-slate-700">
+        <em key={key} className="italic text-[#72706b]">
           {token.slice(1, -1)}
         </em>,
       );
@@ -209,14 +209,14 @@ export function MarkdownPreview({
 
   if (blocks.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-6 py-12 text-center text-sm text-slate-400">
-        正文暂为空，请切换到编辑模式输入内容或点击上方「一键生成初稿」。
+      <div className="rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#faf8f5] px-6 py-12 text-center text-[14px] font-normal text-[#92918b]">
+        正文暂为空，请切换到「编辑」模式撰写内容，或点击上方「一键生成初稿」。
       </div>
     );
   }
 
   return (
-    <article className="space-y-4 rounded-xl border border-slate-200 bg-white px-6 py-6 text-[15px] leading-[1.8] text-slate-800 shadow-inner">
+    <article className="space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]">
       {blocks.map((block, idx) => {
         const key = `blk-${idx}`;
         switch (block.type) {
@@ -224,7 +224,7 @@ export function MarkdownPreview({
             return (
               <h1
                 key={key}
-                className="text-xl font-bold leading-snug text-slate-900"
+                className="text-[20px] font-medium leading-[1.35] text-[#27251e]"
               >
                 {renderInlineNodes(
                   block.text,
@@ -239,7 +239,7 @@ export function MarkdownPreview({
             return (
               <h2
                 key={key}
-                className="mt-5 border-l-4 border-indigo-600 pl-3 text-[17px] font-bold leading-snug text-slate-900"
+                className="mt-6 border-l-2 border-[#27251e] pl-3 text-[17px] font-medium leading-[1.4] text-[#27251e]"
               >
                 {renderInlineNodes(
                   block.text,
@@ -254,7 +254,7 @@ export function MarkdownPreview({
             return (
               <h3
                 key={key}
-                className="mt-4 text-[15px] font-semibold text-slate-900"
+                className="mt-4 text-[15px] font-medium leading-[1.45] text-[#27251e]"
               >
                 {renderInlineNodes(
                   block.text,
@@ -266,12 +266,12 @@ export function MarkdownPreview({
               </h3>
             );
           case 'hr':
-            return <hr key={key} className="my-4 border-slate-200" />;
+            return <hr key={key} className="my-4 border-[#e5e3de]" />;
           case 'blockquote':
             return (
               <blockquote
                 key={key}
-                className="rounded-r-lg border-l-4 border-indigo-400 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-600"
+                className="rounded-r-[12px] border-l-2 border-[#d1d1cd] bg-[#f4f1ea] px-4 py-3 text-[14px] leading-[1.6] text-[#72706b]"
               >
                 {block.lines.map((line, lIdx) => (
                   <p key={`${key}-q-${lIdx}`}>
@@ -290,7 +290,7 @@ export function MarkdownPreview({
             return (
               <ul
                 key={key}
-                className="list-disc space-y-1.5 pl-5 text-slate-700"
+                className="list-disc space-y-1.5 pl-5 text-[#27251e]"
               >
                 {block.items.map((item, iIdx) => (
                   <li key={`${key}-li-${iIdx}`}>
@@ -309,7 +309,7 @@ export function MarkdownPreview({
             return (
               <ol
                 key={key}
-                className="list-decimal space-y-1.5 pl-5 text-slate-700"
+                className="list-decimal space-y-1.5 pl-5 text-[#27251e]"
               >
                 {block.items.map((item, iIdx) => (
                   <li key={`${key}-ol-${iIdx}`}>
@@ -326,7 +326,7 @@ export function MarkdownPreview({
             );
           case 'p':
             return (
-              <p key={key} className="text-slate-800">
+              <p key={key} className="text-[#27251e]">
                 {renderInlineNodes(
                   block.text,
                   citations,

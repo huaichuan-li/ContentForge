@@ -1,11 +1,20 @@
-import { apiRequestWithFallback } from '@/shared/api';
-import { MOCK_MATERIALS, MOCK_TEMPLATES, MOCK_TOPICS } from '@/shared/mockData';
+import { apiRequest, apiRequestWithFallback } from '@/shared/api';
+import {
+  MOCK_ARTICLES,
+  MOCK_MATERIALS,
+  MOCK_TEMPLATES,
+  MOCK_TOPICS,
+} from '@/shared/mockData';
 import type {
+  Article,
+  ArticleListResult,
+  ManualMaterialResult,
   ManualTopicPayload,
   Template,
   TopicBriefing,
   TopicStatus,
 } from '@/shared/types';
+import { detectUrlInInput, extractIdeaTitle } from './utils';
 
 export interface ApiResult<T> {
   data: T;
@@ -25,6 +34,22 @@ export interface TopicMergePayload {
   target_topic_id: number;
   merged_title?: string;
   merged_summary?: string;
+}
+
+export type HeroSubmitMode = 'studio' | 'pool';
+
+export interface HeroSubmitResult {
+  mode: HeroSubmitMode;
+  createdTopicId: number | null;
+  title: string;
+  fromMock: boolean;
+  wasUrl: boolean;
+}
+
+export interface SyncClusterResult {
+  topics: TopicBriefing[];
+  fetchedInserted: number;
+  fromMock: boolean;
 }
 
 let mockTopicsStore: TopicBriefing[] | null = null;
@@ -72,6 +97,30 @@ export async function listTopics(params?: {
   });
 }
 
+export async function fetchLatestDraft(): Promise<ApiResult<Article | null>> {
+  const res = await apiRequestWithFallback<ArticleListResult>(
+    '/articles?status=draft',
+    () => {
+      const drafts = MOCK_ARTICLES.filter((item) => item.status === 'draft');
+      return {
+        items: drafts,
+        meta: {
+          total: drafts.length,
+          published_count: MOCK_ARTICLES.filter((a) => a.status === 'published').length,
+          weekly_target: 5,
+        },
+      };
+    },
+  );
+  const sorted = [...res.data.items].sort(
+    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+  );
+  return {
+    data: sorted[0] ?? null,
+    fromMock: res.fromMock,
+  };
+}
+
 export async function clusterTodayTopics(): Promise<ApiResult<TopicBriefing[]>> {
   return apiRequestWithFallback<TopicBriefing[]>(
     '/topics/cluster',
@@ -85,7 +134,8 @@ export async function clusterTodayTopics(): Promise<ApiResult<TopicBriefing[]>> 
       const generated: TopicBriefing = {
         id: nextTopicId(store),
         title: 'AI 编程助手进入团队规范化治理：从“个人提效”转向“代码评审防线”',
-        one_line_summary: '多家研发团队披露 AI 生成代码量突破 40%，真正瓶颈已转移到架构边界与 Review 规范。',
+        one_line_summary:
+          '多家研发团队披露 AI 生成代码量突破 40%，真正瓶颈已转移到架构边界与 Review 规范。',
         why_worth_writing:
           '直击技术管理者与一线开发者最真实的痛点，既有海外案例数据又有实操清单，适合输出高收藏深度文章。',
         source_count: Math.max(sampleMaterials.length, 2),
@@ -111,6 +161,24 @@ export async function clusterTodayTopics(): Promise<ApiResult<TopicBriefing[]>> 
   );
 }
 
+export async function syncDueAndCluster(): Promise<SyncClusterResult> {
+  let fetchedInserted = 0;
+  try {
+    const fetchRes = await apiRequest<{ inserted_count?: number }>('/sources/fetch-due', {
+      method: 'POST',
+    });
+    fetchedInserted = typeof fetchRes.inserted_count === 'number' ? fetchRes.inserted_count : 0;
+  } catch {
+    // Gracefully continue clustering even if due-source sync is offline or partial.
+  }
+  const clusterRes = await clusterTodayTopics();
+  return {
+    topics: clusterRes.data,
+    fetchedInserted,
+    fromMock: clusterRes.fromMock,
+  };
+}
+
 export async function createManualTopic(
   payload: ManualTopicPayload,
 ): Promise<ApiResult<TopicBriefing>> {
@@ -129,7 +197,7 @@ export async function createManualTopic(
       const whyWorth =
         payload.why_worth_writing && payload.why_worth_writing.trim()
           ? payload.why_worth_writing.trim()
-          : '人工识别突发热点，通过插队旁路跳过采集聚类直接进入成稿。';
+          : '人工识别突发热点，通过快捷入口直接进入写作工作台。';
 
       const created: TopicBriefing = {
         id: createdId,
@@ -154,8 +222,8 @@ export async function createManualTopic(
             url: payload.url.trim(),
             summary,
             content: payload.content.trim(),
-            source_name: '插队旁路 · 手动输入',
-            tags: ['突发热点', '手动插队'],
+            source_name: '首页快捷录入',
+            tags: ['灵感速记'],
             published_at: now,
             fetched_at: now,
             is_manual: true,
@@ -172,6 +240,177 @@ export async function createManualTopic(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function submitHeroInput(params: {
+  text: string;
+  mode: HeroSubmitMode;
+  recommendedTemplateId: number | null;
+}): Promise<HeroSubmitResult> {
+  const trimmed = params.text.trim();
+  const { url, remainder } = detectUrlInInput(trimmed);
+
+  if (url) {
+    const manualRes = await apiRequestWithFallback<ManualMaterialResult>(
+      '/sources/materials/manual',
+      () => {
+        const now = new Date().toISOString();
+        const fallbackTitle = remainder
+          ? extractIdeaTitle(remainder)
+          : `来自 ${url.replace(/^https?:\/\//i, '').split('/')[0]} 的链接素材`;
+        let createdTopicId: number | null = null;
+        if (params.mode === 'studio') {
+          const store = getMockTopics();
+          createdTopicId = nextTopicId(store);
+          const matchedTemplate = MOCK_TEMPLATES.find(
+            (t) => t.id === params.recommendedTemplateId,
+          );
+          store.unshift({
+            id: createdTopicId,
+            title: fallbackTitle,
+            one_line_summary: remainder || `已从链接 ${url} 自动提取核心信息。`,
+            why_worth_writing: '通过首页快捷链接入口直接建题写作。',
+            source_count: 1,
+            heat_score: 88,
+            timeliness_score: 96,
+            relevance_score: 90,
+            recommended_template_id: params.recommendedTemplateId,
+            recommended_template_name: matchedTemplate?.name ?? null,
+            status: 'selected',
+            is_manual: true,
+            merged_from_ids: [],
+            briefing_date: now.slice(0, 10),
+            materials: [
+              {
+                id: 9500 + createdTopicId,
+                source_id: null,
+                title: fallbackTitle,
+                url,
+                summary: remainder || fallbackTitle,
+                content: remainder || `原始链接：${url}`,
+                source_name: '首页链接速递',
+                tags: ['首页速记'],
+                published_at: now,
+                fetched_at: now,
+                is_manual: true,
+              },
+            ],
+            created_at: now,
+            updated_at: now,
+          });
+        }
+        return {
+          material: {
+            id: Date.now(),
+            source_id: null,
+            title: fallbackTitle,
+            url,
+            summary: remainder || fallbackTitle,
+            content: remainder || `原始链接：${url}`,
+            source_name: '首页链接速递',
+            tags: ['首页速记'],
+            published_at: now,
+            fetched_at: now,
+            is_manual: true,
+          },
+          created_topic_id: createdTopicId,
+        };
+      },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: '',
+          url,
+          content: remainder,
+          create_topic_directly: params.mode === 'studio',
+        }),
+      },
+    );
+
+    const createdTopicId = manualRes.data.created_topic_id;
+    if (
+      params.mode === 'studio' &&
+      createdTopicId !== null &&
+      params.recommendedTemplateId !== null
+    ) {
+      try {
+        await updateTopic(createdTopicId, {
+          recommended_template_id: params.recommendedTemplateId,
+        });
+      } catch {
+        // Non-blocking template pre-selection.
+      }
+    }
+
+    return {
+      mode: params.mode,
+      createdTopicId,
+      title: manualRes.data.material.title || url,
+      fromMock: manualRes.fromMock,
+      wasUrl: true,
+    };
+  }
+
+  const title = extractIdeaTitle(trimmed);
+  if (params.mode === 'studio') {
+    const topicRes = await createManualTopic({
+      title,
+      url: '',
+      content: trimmed,
+      one_line_summary: trimmed.slice(0, 120),
+      recommended_template_id: params.recommendedTemplateId,
+    });
+    return {
+      mode: 'studio',
+      createdTopicId: topicRes.data.id,
+      title: topicRes.data.title,
+      fromMock: topicRes.fromMock,
+      wasUrl: false,
+    };
+  }
+
+  const poolRes = await apiRequestWithFallback<ManualMaterialResult>(
+    '/sources/materials/manual',
+    () => {
+      const now = new Date().toISOString();
+      return {
+        material: {
+          id: Date.now(),
+          source_id: null,
+          title,
+          url: '',
+          summary: trimmed.slice(0, 120),
+          content: trimmed,
+          source_name: '首页灵感速记',
+          tags: ['灵感速记'],
+          published_at: now,
+          fetched_at: now,
+          is_manual: true,
+        },
+        created_topic_id: null,
+      };
+    },
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        url: '',
+        content: trimmed,
+        summary: trimmed.slice(0, 120),
+        source_name: '首页灵感速记',
+        tags: ['灵感速记'],
+        create_topic_directly: false,
+      }),
+    },
+  );
+
+  return {
+    mode: 'pool',
+    createdTopicId: null,
+    title: poolRes.data.material.title || title,
+    fromMock: poolRes.fromMock,
+    wasUrl: false,
+  };
 }
 
 export async function updateTopic(

@@ -12,6 +12,83 @@ function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(' ');
 }
 
+/* ========================= SectionLabel ========================= */
+
+export interface SectionLabelProps {
+  children: ReactNode;
+  className?: string;
+}
+
+export function SectionLabel({ children, className }: SectionLabelProps) {
+  return (
+    <div
+      className={cn(
+        'text-[12px] leading-[1.43] font-normal text-[#72706b]',
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/* ========================= PillChip ========================= */
+
+export interface PillChipProps {
+  active?: boolean;
+  onClick?: () => void;
+  children: ReactNode;
+  icon?: ReactNode;
+  count?: number;
+  className?: string;
+  disabled?: boolean;
+  type?: 'button' | 'submit' | 'reset';
+}
+
+export function PillChip({
+  active = false,
+  onClick,
+  children,
+  icon,
+  count,
+  className,
+  disabled = false,
+  type = 'button',
+}: PillChipProps) {
+  return (
+    <button
+      type={type}
+      disabled={disabled}
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[14px] leading-[1.43] font-normal whitespace-nowrap transition-colors',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 focus-visible:ring-offset-1 focus-visible:ring-offset-[#faf8f5]',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+        active
+          ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+          : 'border-[#d1d1cd] bg-transparent text-[#27251e] hover:bg-[#f2efe9]',
+        className
+      )}
+    >
+      {icon ? (
+        <span className="inline-flex shrink-0 items-center">{icon}</span>
+      ) : null}
+      <span>{children}</span>
+      {typeof count === 'number' ? (
+        <span
+          className={cn(
+            'text-[11px] leading-[1.43] tabular-nums',
+            active ? 'text-[#faf8f5]/85' : 'text-[#92918b]'
+          )}
+        >
+          {count}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 /* ========================= PageHeader ========================= */
 
 export interface PageHeaderProps {
@@ -34,30 +111,30 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        'mb-6 flex flex-col gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-start sm:justify-between',
+        'mb-8 flex flex-col gap-4 border-b border-[#e5e3de] pb-5 sm:flex-row sm:items-start sm:justify-between',
         className
       )}
     >
       <div className="min-w-0 space-y-1.5">
+        {step ? (
+          <div className="text-[12px] leading-[1.43] font-normal text-[#92918b]">
+            {step}
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2.5">
-          {step ? (
-            <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold tracking-wide text-indigo-700 ring-1 ring-inset ring-indigo-200/80">
-              {step}
-            </span>
-          ) : null}
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+          <h1 className="text-[22px] leading-[1.35] font-medium text-[#27251e]">
             {title}
           </h1>
           {badge}
         </div>
         {description ? (
-          <p className="max-w-3xl text-sm leading-relaxed text-slate-600">
+          <p className="max-w-2xl text-[14px] leading-[1.43] font-normal text-[#72706b]">
             {description}
           </p>
         ) : null}
       </div>
       {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {actions}
         </div>
       ) : null}
@@ -81,9 +158,9 @@ export interface CardProps {
 
 const CARD_PADDING_CLASSES: Record<NonNullable<CardProps['padding']>, string> = {
   none: '',
-  sm: 'p-4',
-  md: 'p-5',
-  lg: 'p-6',
+  sm: 'p-3',
+  md: 'p-4',
+  lg: 'p-5',
 };
 
 export function Card({
@@ -104,22 +181,26 @@ export function Card({
       id={id}
       onClick={onClick}
       className={cn(
-        'rounded-xl border bg-white shadow-sm transition-all',
+        'rounded-[16px] border bg-[#fdfbfa] shadow-subtle transition-colors',
         highlighted
-          ? 'border-indigo-400 ring-2 ring-indigo-100'
-          : 'border-slate-200 hover:border-slate-300/90',
+          ? 'border-[#016a71]/55 ring-1 ring-[#016a71]/25'
+          : 'border-[#e5e3de] hover:border-[#d1d1cd]',
         onClick && 'cursor-pointer',
         className
       )}
     >
       {hasHeader ? (
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e5e3de] px-4 py-3">
           <div className="min-w-0">
             {title ? (
-              <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
+              <h2 className="text-[14px] leading-[1.43] font-medium text-[#27251e]">
+                {title}
+              </h2>
             ) : null}
             {description ? (
-              <p className="mt-0.5 text-xs text-slate-500">{description}</p>
+              <p className="mt-0.5 text-[12px] leading-[1.43] font-normal text-[#72706b]">
+                {description}
+              </p>
             ) : null}
           </div>
           {actions ? (
@@ -136,6 +217,8 @@ export function Card({
 
 export type BadgeVariant =
   | 'default'
+  | 'teal'
+  | 'ink'
   | 'indigo'
   | 'emerald'
   | 'amber'
@@ -151,24 +234,34 @@ export interface BadgeProps {
   className?: string;
 }
 
+const MONOCHROME_BADGE =
+  'bg-[#f2efe9] text-[#72706b] border border-[#d1d1cd]';
+const TEAL_BADGE = 'bg-[#016a71] text-[#faf8f5] border border-[#016a71]';
+const INK_BADGE = 'bg-[#27251e] text-[#faf8f5] border border-[#27251e]';
+const RUST_BADGE = 'bg-[#f7f0eb] text-[#9a3412] border border-[#dec7ba]';
+
 const BADGE_VARIANT_CLASSES: Record<BadgeVariant, string> = {
-  default: 'bg-slate-100 text-slate-700 ring-slate-200/80',
-  slate: 'bg-slate-100 text-slate-600 ring-slate-200/80',
-  indigo: 'bg-indigo-50 text-indigo-700 ring-indigo-200/80',
-  emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80',
-  amber: 'bg-amber-50 text-amber-800 ring-amber-200/80',
-  rose: 'bg-rose-50 text-rose-700 ring-rose-200/80',
-  sky: 'bg-sky-50 text-sky-700 ring-sky-200/80',
+  default: MONOCHROME_BADGE,
+  slate: MONOCHROME_BADGE,
+  sky: MONOCHROME_BADGE,
+  emerald: MONOCHROME_BADGE,
+  amber: MONOCHROME_BADGE,
+  teal: TEAL_BADGE,
+  indigo: TEAL_BADGE,
+  ink: INK_BADGE,
+  rose: RUST_BADGE,
 };
 
 const BADGE_DOT_CLASSES: Record<BadgeVariant, string> = {
-  default: 'bg-slate-500',
-  slate: 'bg-slate-400',
-  indigo: 'bg-indigo-500',
-  emerald: 'bg-emerald-500',
-  amber: 'bg-amber-500',
-  rose: 'bg-rose-500',
-  sky: 'bg-sky-500',
+  default: 'bg-[#72706b]',
+  slate: 'bg-[#72706b]',
+  sky: 'bg-[#72706b]',
+  emerald: 'bg-[#72706b]',
+  amber: 'bg-[#72706b]',
+  teal: 'bg-[#faf8f5]',
+  indigo: 'bg-[#faf8f5]',
+  ink: 'bg-[#faf8f5]',
+  rose: 'bg-[#9a3412]',
 };
 
 export function Badge({
@@ -181,8 +274,10 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full font-medium ring-1 ring-inset whitespace-nowrap',
-        size === 'sm' ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-xs',
+        'inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap',
+        size === 'sm'
+          ? 'px-2.5 py-0.5 text-[11px] leading-[1.43]'
+          : 'px-3 py-0.5 text-[12px] leading-[1.43]',
         BADGE_VARIANT_CLASSES[variant],
         className
       )}
@@ -217,26 +312,27 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
 }
 
+const INK_FILLED_BUTTON =
+  'rounded-[12px] border border-[#27251e] bg-[#27251e] text-[#faf8f5] hover:bg-[#000000] hover:border-[#000000]';
+const GHOST_BORDERED_BUTTON =
+  'rounded-[6px] border border-[#d1d1cd] bg-transparent text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]';
+
 const BUTTON_VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary:
-    'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 focus-visible:ring-indigo-500 border border-transparent',
-  secondary:
-    'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 focus-visible:ring-indigo-500 border border-indigo-200/80',
-  outline:
-    'bg-white text-slate-700 shadow-sm hover:bg-slate-50 focus-visible:ring-indigo-500 border border-slate-300/90',
+  primary: INK_FILLED_BUTTON,
+  success: INK_FILLED_BUTTON,
+  secondary: GHOST_BORDERED_BUTTON,
+  outline: GHOST_BORDERED_BUTTON,
   ghost:
-    'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-slate-400 border border-transparent',
+    'rounded-[6px] border border-transparent bg-transparent text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]',
   danger:
-    'bg-rose-600 text-white shadow-sm hover:bg-rose-700 focus-visible:ring-rose-500 border border-transparent',
-  success:
-    'bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 focus-visible:ring-emerald-500 border border-transparent',
+    'rounded-[6px] border border-[#dec7ba] bg-transparent text-[#9a3412] hover:bg-[#f7f0eb]',
 };
 
 const BUTTON_SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'h-7 px-2.5 text-xs rounded-md gap-1',
-  sm: 'h-8 px-3 text-xs rounded-lg gap-1.5',
-  md: 'h-9 px-3.5 text-sm rounded-lg gap-2',
-  lg: 'h-10 px-4 text-sm rounded-lg gap-2',
+  xs: 'h-7 px-2.5 text-[12px] leading-[1.43] gap-1',
+  sm: 'h-8 px-3 text-[12px] leading-[1.43] gap-1.5',
+  md: 'h-9 px-3.5 text-[14px] leading-[1.43] gap-2',
+  lg: 'h-10 px-4 text-[14px] leading-[1.43] gap-2',
 };
 
 export function Button({
@@ -255,9 +351,9 @@ export function Button({
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex items-center justify-center font-medium transition-colors whitespace-nowrap',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',
-        'disabled:cursor-not-allowed disabled:opacity-55',
+        'inline-flex items-center justify-center font-normal transition-colors whitespace-nowrap',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 focus-visible:ring-offset-1 focus-visible:ring-offset-[#faf8f5]',
+        'disabled:cursor-not-allowed disabled:opacity-50',
         BUTTON_VARIANT_CLASSES[variant],
         BUTTON_SIZE_CLASSES[size],
         className
@@ -324,26 +420,26 @@ export function Modal({
       aria-labelledby="cf-modal-title"
     >
       <div
-        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] transition-opacity"
+        className="fixed inset-0 bg-[#27251e]/25 transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
       <div
         className={cn(
-          'relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl',
+          'relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[16px] border border-[#d1d1cd] bg-[#faf8f5] shadow-subtle',
           MODAL_SIZE_CLASSES[size]
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[#e5e3de] px-6 py-4">
           <div className="min-w-0">
             <h3
               id="cf-modal-title"
-              className="text-base font-semibold text-slate-900"
+              className="text-[16px] leading-[1.5] font-medium text-[#27251e]"
             >
               {title}
             </h3>
             {description ? (
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              <p className="mt-1 text-[12px] leading-[1.43] font-normal text-[#72706b]">
                 {description}
               </p>
             ) : null}
@@ -352,7 +448,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+            className="rounded-[6px] p-1.5 text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -361,7 +457,7 @@ export function Modal({
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
 
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#e5e3de] bg-[#f4f1ea]/70 px-6 py-3.5">
             {footer}
           </div>
         ) : null}
@@ -390,18 +486,20 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white/80 px-6 py-12 text-center',
+        'flex flex-col items-center justify-center rounded-[16px] border border-dashed border-[#d1d1cd] bg-[#fdfbfa] px-6 py-12 text-center',
         className
       )}
     >
       {icon ? (
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#f4f1ea] text-[#72706b]">
           {icon}
         </div>
       ) : null}
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <h3 className="text-[14px] leading-[1.43] font-medium text-[#27251e]">
+        {title}
+      </h3>
       {description ? (
-        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
+        <p className="mt-1.5 max-w-md text-[12px] leading-[1.43] font-normal text-[#72706b]">
           {description}
         </p>
       ) : null}
@@ -428,24 +526,24 @@ const NOTICE_STYLES: Record<
   { container: string; icon: typeof Info; iconColor: string }
 > = {
   info: {
-    container: 'border-indigo-200/80 bg-indigo-50/70 text-indigo-900',
+    container: 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e]',
     icon: Info,
-    iconColor: 'text-indigo-600',
+    iconColor: 'text-[#72706b]',
   },
   warning: {
-    container: 'border-amber-200/90 bg-amber-50/80 text-amber-900',
+    container: 'border-[#d1d1cd] bg-[#f4f1ea] text-[#27251e]',
     icon: AlertTriangle,
-    iconColor: 'text-amber-600',
+    iconColor: 'text-[#72706b]',
   },
   success: {
-    container: 'border-emerald-200/90 bg-emerald-50/80 text-emerald-900',
+    container: 'border-[#d1d1cd] bg-[#f4f1ea] text-[#27251e]',
     icon: CheckCircle2,
-    iconColor: 'text-emerald-600',
+    iconColor: 'text-[#27251e]',
   },
   error: {
-    container: 'border-rose-200/90 bg-rose-50/80 text-rose-900',
+    container: 'border-[#dec7ba] bg-[#f7f0eb] text-[#9a3412]',
     icon: AlertCircle,
-    iconColor: 'text-rose-600',
+    iconColor: 'text-[#9a3412]',
   },
 };
 
@@ -464,7 +562,7 @@ export function NoticeBanner({
     <div
       role="status"
       className={cn(
-        'flex items-start gap-3 rounded-xl border px-4 py-3 text-xs leading-relaxed',
+        'flex items-start gap-3 rounded-[12px] border px-4 py-3 text-[12px] leading-[1.43] font-normal',
         style.container,
         className
       )}
@@ -474,7 +572,7 @@ export function NoticeBanner({
         aria-hidden="true"
       />
       <div className="min-w-0 flex-1">
-        {title ? <p className="font-semibold">{title}</p> : null}
+        {title ? <p className="font-medium">{title}</p> : null}
         <div className={title ? 'mt-0.5 opacity-90' : ''}>{children}</div>
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}
@@ -483,7 +581,7 @@ export function NoticeBanner({
           type="button"
           onClick={onDismiss}
           aria-label="关闭提示"
-          className="shrink-0 rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+          className="shrink-0 rounded-[6px] p-1 opacity-70 transition-opacity hover:opacity-100"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -502,48 +600,26 @@ export interface ScoreBarProps {
   className?: string;
 }
 
-const SCORE_BAR_COLORS: Record<'indigo' | 'emerald' | 'amber' | 'rose', string> = {
-  indigo: 'bg-indigo-600',
-  emerald: 'bg-emerald-500',
-  amber: 'bg-amber-500',
-  rose: 'bg-rose-500',
-};
-
 export function ScoreBar({
   label,
   score,
   max = 100,
-  tone = 'auto',
   className,
 }: ScoreBarProps) {
   const clamped = Math.max(0, Math.min(score, max));
   const percent = max > 0 ? Math.round((clamped / max) * 100) : 0;
 
-  const resolvedTone: 'indigo' | 'emerald' | 'amber' | 'rose' =
-    tone !== 'auto'
-      ? tone
-      : percent >= 85
-        ? 'emerald'
-        : percent >= 70
-          ? 'indigo'
-          : percent >= 50
-            ? 'amber'
-            : 'rose';
-
   return (
-    <div className={cn('space-y-1', className)}>
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-500">{label}</span>
-        <span className="font-semibold tabular-nums text-slate-800">
+    <div className={cn('space-y-1.5', className)}>
+      <div className="flex items-center justify-between text-[12px] leading-[1.43]">
+        <span className="font-normal text-[#72706b]">{label}</span>
+        <span className="font-medium tabular-nums text-[#27251e]">
           {Math.round(clamped)}
         </span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+      <div className="h-1 w-full overflow-hidden rounded-full bg-[#d1d1cd]">
         <div
-          className={cn(
-            'h-full rounded-full transition-all duration-300',
-            SCORE_BAR_COLORS[resolvedTone]
-          )}
+          className="h-full rounded-full bg-[#27251e] transition-all duration-300"
           style={{ width: `${percent}%` }}
         />
       </div>

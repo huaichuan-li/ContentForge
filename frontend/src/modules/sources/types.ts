@@ -1,20 +1,34 @@
 import type {
   FetchResult,
   ManualMaterialResult,
+  Material,
   Source,
   SourceType,
 } from '@/shared/types';
 
 export type SourceSortBy = 'id' | 'weight' | 'last_fetched_at';
 
-export type FetchMode = 'live' | 'mixed' | 'fallback';
+export type SingleFetchStatus = 'live' | 'not_modified' | 'fallback' | 'failed';
+
+export type FetchMode = SingleFetchStatus | 'mixed';
 
 export type DedupReason = 'url' | 'title_similarity';
+
+export interface SourceHealth {
+  last_status: SingleFetchStatus;
+  last_error: string | null;
+  consecutive_failures: number;
+  last_duration_ms: number | null;
+  last_fetched_count: number;
+  last_inserted_count: number;
+  last_checked_at: string | null;
+}
 
 export interface EnrichedSource extends Source {
   material_count?: number;
   next_fetch_at?: string | null;
   is_due?: boolean;
+  health?: SourceHealth | null;
 }
 
 export interface DedupDetailItem {
@@ -25,6 +39,19 @@ export interface DedupDetailItem {
   matched_title: string;
 }
 
+export interface PerSourceFetchResult {
+  source_id: number;
+  source_name: string;
+  fetched_count: number;
+  inserted_count: number;
+  deduplicated_count: number;
+  url_dedup_count?: number;
+  title_dedup_count?: number;
+  fetch_mode: FetchMode;
+  error_message?: string | null;
+  duration_ms?: number;
+}
+
 export interface EnhancedFetchResult extends FetchResult {
   url_dedup_count?: number;
   title_dedup_count?: number;
@@ -32,7 +59,69 @@ export interface EnhancedFetchResult extends FetchResult {
   dedup_details?: DedupDetailItem[];
   due_count?: number;
   sources_processed?: number;
+  failed_sources_count?: number;
+  duration_ms?: number;
+  not_modified?: boolean;
   error_message?: string | null;
+  results?: PerSourceFetchResult[];
+}
+
+export interface FetchRunHistoryItem {
+  timestamp: string;
+  scope: string;
+  source_id: number | null;
+  source_name: string;
+  fetch_mode: FetchMode;
+  fetched_count: number;
+  inserted_count: number;
+  deduplicated_count: number;
+  duration_ms: number | null;
+  error_message: string | null;
+}
+
+export interface SourceHealthSummary {
+  total_rss: number;
+  healthy_count: number;
+  failing_count: number;
+  untested_count: number;
+  recent_runs: FetchRunHistoryItem[];
+}
+
+export interface OpmlImportPayload {
+  opml_xml: string;
+  default_ip_topic?: string;
+  default_weight?: number;
+  default_interval_minutes?: number;
+}
+
+export interface OpmlImportResult {
+  total_found: number;
+  imported_count: number;
+  skipped_count: number;
+  sources: EnrichedSource[];
+  skipped_urls: string[];
+}
+
+export interface OpmlExportResult {
+  filename: string;
+  opml_xml: string;
+  source_count: number;
+}
+
+export interface MaterialUpdatePayload {
+  title?: string;
+  url?: string;
+  summary?: string;
+  content?: string;
+  source_name?: string;
+  tags?: string[];
+}
+
+export interface EnrichMaterialResult {
+  material: Material;
+  enriched: boolean;
+  added_chars: number;
+  error: string | null;
 }
 
 export interface FeedSampleItem {

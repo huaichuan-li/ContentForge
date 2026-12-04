@@ -1,4 +1,4 @@
-import { Clock, Play, Timer } from 'lucide-react';
+import { Clock, Play, ShieldCheck, Timer } from 'lucide-react';
 import { Badge, Button, Card } from '@/shared/components/ui';
 import type { SchedulerStatus } from './types';
 import {
@@ -36,23 +36,27 @@ export function SchedulerBar({
     : 300;
 
   return (
-    <Card padding="sm" className="border-slate-200/90 bg-gradient-to-r from-white via-white to-slate-50/80">
+    <Card padding="sm">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        {/* 左侧：定时采集开关 + 轮询周期 + 到期状态 */}
+        {/* 左侧：定时采集开关 + 轮询周期 + 持久化提示 + 到期状态 */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span
-              className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                enabled ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-500'
-              }`}
-            >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea] text-[#72706b]">
               <Timer className="h-4 w-4" />
             </span>
-            <div className="text-xs">
-              <div className="font-semibold text-slate-900">定时自动采集调度</div>
-              <div className="text-[11px] text-slate-500">
+            <div className="text-[12px]">
+              <div className="flex flex-wrap items-center gap-2 font-medium text-[#27251e]">
+                <span>定时自动采集</span>
+                {enabled ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal text-[#72706b]">
+                    <ShieldCheck className="h-3 w-3 text-[#72706b]" />
+                    配置持久化，重启不丢失
+                  </span>
+                ) : null}
+              </div>
+              <div className="text-[11px] text-[#92918b]">
                 {loading
-                  ? '正在读取调度器状态...'
+                  ? '正在读取调度器状态…'
                   : enabled
                     ? '后台按周期自动抓取到期 RSS 源'
                     : '已暂停自动轮询，可随时手动触发'}
@@ -66,15 +70,15 @@ export function SchedulerBar({
             aria-checked={enabled}
             disabled={loading || toggling}
             onClick={() => onToggleEnabled(!enabled)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-[6px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-1.5 text-[12px] text-[#27251e] transition-colors hover:bg-[#f2efe9] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                enabled ? 'bg-indigo-600' : 'bg-slate-300'
+                enabled ? 'bg-[#016a71]' : 'bg-[#d1d1cd]'
               }`}
             >
               <span
-                className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                className={`inline-block h-3 w-3 transform rounded-full bg-[#faf8f5] transition-transform ${
                   enabled ? 'translate-x-3.5' : 'translate-x-0.5'
                 }`}
               />
@@ -87,7 +91,7 @@ export function SchedulerBar({
             value={selectedTick}
             disabled={loading || toggling}
             onChange={(e) => onChangeTickSeconds(Number(e.target.value))}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+            className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none disabled:opacity-50"
           >
             {SCHEDULER_TICK_OPTIONS.map((opt) => (
               <option key={opt.seconds} value={opt.seconds}>
@@ -96,28 +100,33 @@ export function SchedulerBar({
             ))}
           </select>
 
-          <Badge variant={dueCount > 0 ? 'amber' : 'emerald'} dot>
-            {dueCount > 0 ? `${dueCount} 个 RSS 源已到期待抓` : '所有启用 RSS 源均为最新'}
+          <Badge variant={dueCount > 0 ? 'teal' : 'slate'}>
+            {dueCount > 0 ? `${dueCount} 个源已到期待抓` : '全部启用源均为最新'}
           </Badge>
         </div>
 
         {/* 右侧：上次自动调度结果 + 仅抓到期源 */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-2.5 lg:justify-end lg:border-t-0 lg:pt-0">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-            <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#e5e3de] pt-2.5 lg:justify-end lg:border-t-0 lg:pt-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[#72706b]">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
             {status?.last_run_at ? (
               <span>
-                上次调度 <strong className="font-medium text-slate-700">{formatShortDateTime(status.last_run_at)}</strong>
-                {lastRunSummary ? <span className="ml-1.5 text-slate-600">（{lastRunSummary}）</span> : null}
+                上次调度{' '}
+                <span className="font-medium text-[#27251e]">
+                  {formatShortDateTime(status.last_run_at)}
+                </span>
+                {lastRunSummary ? (
+                  <span className="ml-1 text-[#72706b]">（{lastRunSummary}）</span>
+                ) : null}
               </span>
             ) : (
-              <span>尚无自动调度记录</span>
+              <span className="text-[#92918b]">尚无自动调度记录</span>
             )}
           </div>
 
           <Button
             size="sm"
-            variant={dueCount > 0 ? 'secondary' : 'outline'}
+            variant="outline"
             icon={<Play className="h-3.5 w-3.5" />}
             loading={fetchingDue}
             disabled={loading}

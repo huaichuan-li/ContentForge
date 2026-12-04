@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -17,7 +16,13 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { Badge, Button, EmptyState } from '@/shared/components/ui';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  PillChip,
+  SectionLabel,
+} from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
   TEMPLATE_CATEGORY_LABELS,
@@ -63,21 +68,6 @@ const STATUS_SEQUENCE: ArticleStatus[] = [
   'published',
 ];
 
-function getStatusBadgeVariant(
-  status: ArticleStatus,
-): 'slate' | 'amber' | 'indigo' | 'emerald' {
-  switch (status) {
-    case 'draft':
-      return 'slate';
-    case 'in_review':
-      return 'amber';
-    case 'ready':
-      return 'indigo';
-    case 'published':
-      return 'emerald';
-  }
-}
-
 export function DraftEditorPane({
   article,
   activeTemplates,
@@ -119,11 +109,11 @@ export function DraftEditorPane({
 
   if (!article) {
     return (
-      <div className="flex h-full flex-col rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="flex h-full flex-col rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] p-5 shadow-subtle">
         <EmptyState
-          icon={<Sparkles className="h-5 w-5 text-indigo-600" />}
-          title="尚未生成初稿 · 选好左侧素材与上方模板即可一键成稿"
-          description="系统将严格遵循「模板负责结构，素材负责事实，严禁纯编」硬约束，输出 3 版备选标题、结构大纲、带 [1][2] 溯源编号的正文初稿。"
+          icon={<Sparkles className="h-5 w-5 text-[#27251e]" />}
+          title="尚未起草初稿 · 选好左侧素材与上方模板即可开始"
+          description="系统将按所选结构模板起草，并严格基于勾选素材标注 [1][2] 来源编号，方便对照原文核验与精修。"
           action={
             <Button
               variant="primary"
@@ -138,36 +128,36 @@ export function DraftEditorPane({
         />
 
         {selectedTemplate && (
-          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="mt-5 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-indigo-600" />
-                <span className="text-xs font-semibold text-slate-900">
-                  已选骨架预览：{selectedTemplate.name}
+                <BookOpen className="h-4 w-4 text-[#72706b]" />
+                <span className="text-[13px] font-medium text-[#27251e]">
+                  已选结构预览：{selectedTemplate.name}
                 </span>
               </div>
-              <Badge variant="indigo">
+              <Badge variant="default">
                 {TEMPLATE_CATEGORY_LABELS[selectedTemplate.category]}
               </Badge>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-              <div className="rounded-lg border border-slate-200/80 bg-white p-3">
-                <p className="font-semibold text-slate-700">开头钩子要求</p>
-                <p className="mt-1 text-slate-600">
+            <div className="mt-3 grid grid-cols-1 gap-3 text-[12px] sm:grid-cols-2">
+              <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3">
+                <p className="font-medium text-[#27251e]">开头钩子</p>
+                <p className="mt-1 font-normal text-[#72706b]">
                   {selectedTemplate.opening_hook.hook_type}（建议约{' '}
                   {selectedTemplate.opening_hook.suggested_words} 字）
                 </p>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                <p className="mt-1 text-[12px] leading-[1.5] text-[#92918b]">
                   {selectedTemplate.opening_hook.writing_instruction}
                 </p>
               </div>
 
-              <div className="rounded-lg border border-slate-200/80 bg-white p-3">
-                <p className="font-semibold text-slate-700">
-                  论点位推进（{selectedTemplate.argument_slots.length} 段）
+              <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3">
+                <p className="font-medium text-[#27251e]">
+                  论点推进（{selectedTemplate.argument_slots.length} 段）
                 </p>
-                <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-slate-600">
+                <ol className="mt-1 list-decimal space-y-0.5 pl-4 font-normal text-[#72706b]">
                   {selectedTemplate.argument_slots.map((slot, idx) => (
                     <li key={idx}>{slot.slot_name}</li>
                   ))}
@@ -176,12 +166,12 @@ export function DraftEditorPane({
             </div>
 
             {selectedTemplate.forbidden_words.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                <span className="font-medium text-slate-600">IP 禁用词拦截：</span>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-[#92918b]">
+                <span className="text-[#72706b]">禁用词规避：</span>
                 {selectedTemplate.forbidden_words.map((word) => (
                   <span
                     key={word}
-                    className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700"
+                    className="rounded-full border border-[#d1d1cd] bg-[#f2efe9] px-2 py-0.5 text-[#72706b]"
                   >
                     {word}
                   </span>
@@ -232,54 +222,52 @@ export function DraftEditorPane({
   };
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex flex-col overflow-hidden rounded-[16px] border border-[#d1d1cd] bg-[#fdfbfa] shadow-subtle">
       {/* Meta Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-slate-900">初稿精修编辑器</h2>
-          <Badge variant="indigo">v{article.generation_count} 初稿</Badge>
+          <h2 className="text-[15px] font-medium leading-[1.35] text-[#27251e]">
+            正文精修
+          </h2>
+          <Badge variant="default">v{article.generation_count}</Badge>
           {article.template_name && (
-            <Badge variant="slate">{article.template_name}</Badge>
+            <Badge variant="default">{article.template_name}</Badge>
           )}
-          <Badge variant={getStatusBadgeVariant(draftStatus)} dot>
+          <Badge variant={draftStatus === 'published' ? 'ink' : 'default'} dot>
             {ARTICLE_STATUS_LABELS[draftStatus]}
           </Badge>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center gap-3 text-[12px] font-normal text-[#92918b]">
           <span className="tabular-nums">
-            约 {charCount} 字 · 预计阅读 {estReadMinutes} 分钟
+            约 {charCount.toLocaleString('zh-CN')} 字 · 阅读约 {estReadMinutes}{' '}
+            分钟
           </span>
+          <span className="text-[#d1d1cd]">|</span>
           {hasUnsavedChanges ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
-              ● 有未保存修改
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#27251e]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#016a71]" />
+              有未保存修改
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
-              已同步
-            </span>
+            <span className="text-[#92918b]">已保存</span>
           )}
         </div>
       </div>
 
-      {/* Main Editable Body */}
-      <div className="space-y-5 p-5">
-        {/* 1. 3版备选标题 Selector + Editable Title Input */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <label
-              htmlFor="studio-title-input"
-              className="text-xs font-semibold uppercase tracking-wide text-slate-500"
-            >
-              3 版备选标题（点击切换并可自由精修）
-            </label>
-            <span className="text-[11px] text-slate-400">
-              基于模板标题公式生成
+      {/* Main Editable Paper Area */}
+      <div className="space-y-6 p-5">
+        {/* 1. 3版备选标题 + Clean Borderless-feeling 18px Title Input */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <SectionLabel>备选标题（点击采用，也可直接改写下方标题）</SectionLabel>
+            <span className="text-[11px] font-normal text-[#92918b]">
+              按模板公式生成
             </span>
           </div>
 
           {article.title_options.length > 0 && (
-            <div className="grid grid-cols-1 gap-2">
+            <div className="space-y-1.5">
               {article.title_options.slice(0, 3).map((option, idx) => {
                 const isActive = draftTitle.trim() === option.trim();
                 return (
@@ -287,26 +275,24 @@ export function DraftEditorPane({
                     key={`${idx}-${option}`}
                     type="button"
                     onClick={() => onTitleChange(option)}
-                    className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-all ${
+                    className={`flex w-full items-start gap-2.5 rounded-[12px] border px-3.5 py-2.5 text-left text-[14px] font-normal leading-[1.43] transition-colors ${
                       isActive
-                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-950 shadow-sm ring-1 ring-indigo-300'
-                        : 'border-slate-200 bg-slate-50/50 text-slate-700 hover:border-indigo-300 hover:bg-white'
+                        ? 'border-[#016a71] bg-[#f4f1ea] text-[#27251e]'
+                        : 'border-[#e5e3de] bg-[#faf8f5]/70 text-[#72706b] hover:border-[#d1d1cd] hover:bg-[#f2efe9] hover:text-[#27251e]'
                     }`}
                   >
                     <span
-                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium ${
                         isActive
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-200 text-slate-600'
+                          ? 'bg-[#016a71] text-[#faf8f5]'
+                          : 'border border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b]'
                       }`}
                     >
                       {idx + 1}
                     </span>
-                    <span className="flex-1 leading-snug font-medium">
-                      {option}
-                    </span>
+                    <span className="flex-1">{option}</span>
                     {isActive && (
-                      <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                      <span className="shrink-0 rounded-full bg-[#016a71] px-2 py-0.5 text-[11px] font-medium text-[#faf8f5]">
                         当前采用
                       </span>
                     )}
@@ -316,57 +302,60 @@ export function DraftEditorPane({
             </div>
           )}
 
-          <input
-            id="studio-title-input"
-            type="text"
-            value={draftTitle}
-            onChange={(e) => onTitleChange(e.target.value)}
-            placeholder="输入或精修最终推送标题..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-          />
+          <div className="pt-1">
+            <input
+              id="studio-title-input"
+              type="text"
+              value={draftTitle}
+              onChange={(e) => onTitleChange(e.target.value)}
+              placeholder="输入或精修最终文章标题..."
+              aria-label="文章标题"
+              className="w-full border-b border-[#e5e3de] bg-transparent px-1 py-2 text-[18px] font-medium leading-[1.4] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71] focus:outline-none"
+            />
+          </div>
         </section>
 
-        {/* 2. Collapsible 结构大纲 */}
-        <section className="rounded-xl border border-slate-200 bg-slate-50/60">
+        {/* 2. Quiet Collapsible 文章大纲 */}
+        <section className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/70">
           <button
             type="button"
             onClick={() => setOutlineOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between px-4 py-2.5 text-left"
+            className="flex w-full items-center justify-between px-4 py-2.5 text-left transition-colors hover:bg-[#f4f1ea]/60"
           >
             <div className="flex items-center gap-2">
               {outlineOpen ? (
-                <ChevronDown className="h-4 w-4 text-slate-500" />
+                <ChevronDown className="h-4 w-4 text-[#72706b]" />
               ) : (
-                <ChevronRight className="h-4 w-4 text-slate-500" />
+                <ChevronRight className="h-4 w-4 text-[#72706b]" />
               )}
-              <ListTree className="h-4 w-4 text-indigo-600" />
-              <span className="text-xs font-semibold text-slate-800">
-                结构大纲（{draftOutline.length} 段推进）
+              <ListTree className="h-4 w-4 text-[#72706b]" />
+              <span className="text-[13px] font-medium text-[#27251e]">
+                文章大纲（{draftOutline.length} 段）
               </span>
             </div>
-            <span className="text-xs text-slate-500">
-              {outlineOpen ? '收起大纲' : '展开查看与调整'}
+            <span className="text-[12px] font-normal text-[#92918b]">
+              {outlineOpen ? '收起' : '展开调整'}
             </span>
           </button>
 
           {outlineOpen && (
-            <div className="space-y-2 border-t border-slate-200/80 px-4 py-3">
+            <div className="space-y-2 border-t border-[#e5e3de] px-4 py-3">
               {draftOutline.map((item, idx) => (
                 <div key={idx} className="flex items-center gap-2">
-                  <span className="w-5 shrink-0 text-right font-mono text-xs font-semibold text-indigo-600">
+                  <span className="w-5 shrink-0 text-right font-mono text-[11px] font-normal text-[#92918b]">
                     {String(idx + 1).padStart(2, '0')}
                   </span>
                   <input
                     type="text"
                     value={item}
                     onChange={(e) => handleOutlineItemChange(idx, e.target.value)}
-                    className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-200"
+                    className="flex-1 rounded-[10px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-1.5 text-[13px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
                   />
                   <button
                     type="button"
                     onClick={() => handleRemoveOutlineItem(idx)}
                     aria-label="删除该大纲条目"
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#f7f0eb] hover:text-[#9a3412]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -375,7 +364,7 @@ export function DraftEditorPane({
               <button
                 type="button"
                 onClick={handleAddOutlineItem}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+                className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-normal text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 补充大纲节点
@@ -385,22 +374,16 @@ export function DraftEditorPane({
         </section>
 
         {/* 3. Interactive Citation Quick-Bar */}
-        <section className="rounded-xl border border-indigo-100 bg-indigo-50/40 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-indigo-950">
-              正文引用溯源快捷栏（点击编号立即定位左侧原始素材核验事实）
-            </span>
-            <span className="text-[11px] text-indigo-600">
-              共 {article.citations.length} 条可核验出处
-            </span>
-          </div>
+        {article.citations.length > 0 && (
+          <section className="rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea]/70 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <SectionLabel>引用溯源 · 点击编号定位左侧原文</SectionLabel>
+              <span className="text-[11px] font-normal text-[#92918b]">
+                共 {article.citations.length} 条出处
+              </span>
+            </div>
 
-          {article.citations.length === 0 ? (
-            <p className="mt-1.5 text-xs text-slate-500">
-              当前初稿暂无结构化引用清单，可勾选左侧素材后重新生成。
-            </p>
-          ) : (
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-1.5">
               {article.citations.map((citation) => {
                 const isActive = activeRefIndex === citation.ref_index;
                 const citedInBody = draftMarkdown.includes(
@@ -411,72 +394,60 @@ export function DraftEditorPane({
                     key={citation.ref_index}
                     type="button"
                     onClick={() => onCitationClick(citation.ref_index)}
-                    className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-all ${
+                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-normal transition-colors ${
                       isActive
-                        ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                        : 'border-indigo-200 bg-white text-slate-700 hover:border-indigo-400 hover:bg-indigo-50'
+                        ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                        : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:bg-[#f2efe9]'
                     }`}
                   >
-                    <span
-                      className={`font-mono font-bold ${
-                        isActive ? 'text-white' : 'text-indigo-600'
-                      }`}
-                    >
+                    <span className="font-mono font-medium">
                       [{citation.ref_index}]
                     </span>
-                    <span className="max-w-[200px] truncate font-medium">
+                    <span className="max-w-[200px] truncate">
                       {citation.source_name} · {citation.title}
                     </span>
                     {!citedInBody && (
                       <span
-                        className={`text-[10px] ${
-                          isActive ? 'text-indigo-100' : 'text-slate-400'
+                        className={`text-[11px] ${
+                          isActive ? 'text-[#faf8f5]/80' : 'text-[#92918b]'
                         }`}
                       >
-                        (未显式标注)
+                        未标注
                       </span>
                     )}
                   </button>
                 );
               })}
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
-        {/* 4. Editor / Interactive Rendered Preview Switcher */}
-        <section className="space-y-2.5">
+        {/* 4. Edit / Preview PillChip Toggle + Paper Editor */}
+        <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('preview')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-                  viewMode === 'preview'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Eye className="h-3.5 w-3.5" />
-                预览与溯源核验
-              </button>
-              <button
-                type="button"
+            <div className="flex items-center gap-1.5">
+              <PillChip
+                active={viewMode === 'edit'}
                 onClick={() => setViewMode('edit')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-                  viewMode === 'edit'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                icon={<Pencil className="h-3.5 w-3.5" />}
+                className="px-3 py-1 text-[13px]"
               >
-                <Pencil className="h-3.5 w-3.5" />
-                Markdown 精修编辑
-              </button>
+                编辑
+              </PillChip>
+              <PillChip
+                active={viewMode === 'preview'}
+                onClick={() => setViewMode('preview')}
+                icon={<Eye className="h-3.5 w-3.5" />}
+                className="px-3 py-1 text-[13px]"
+              >
+                阅读预览
+              </PillChip>
             </div>
 
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[12px] font-normal text-[#92918b]">
               {viewMode === 'preview'
-                ? '点击正文蓝色 [1][2] 徽章，左侧自动滚动高亮原文'
-                : '保留 [1][2] 标记即可维持溯源映射，支持标准 Markdown'}
+                ? '点击正文 [1][2] 徽章可定位左侧原文核验'
+                : '保留 [1][2] 标记维持溯源 · Ctrl+S 快速保存'}
             </span>
           </div>
 
@@ -485,8 +456,8 @@ export function DraftEditorPane({
               value={draftMarkdown}
               onChange={(e) => onMarkdownChange(e.target.value)}
               rows={18}
-              placeholder="在此精修 Markdown 正文初稿..."
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 font-mono text-sm leading-relaxed text-slate-800 shadow-inner placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              placeholder="在此精修正文内容..."
+              className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5]/50 px-4 py-3.5 font-mono text-[14px] font-normal leading-[1.7] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
             />
           ) : (
             <MarkdownPreview
@@ -498,23 +469,22 @@ export function DraftEditorPane({
           )}
         </section>
 
-        {/* 5. 微循环调优区 (Micro-loop Bar) */}
-        <section className="rounded-xl border border-slate-200 bg-slate-50/90 p-4">
+        {/* 5. Quiet Micro-Loop Bar */}
+        <section className="rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                <RefreshCw className="h-3.5 w-3.5 text-indigo-600" />
-                微循环调优（初稿不满意时快速迭代，保留版本号追踪）
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                支持不离开工作台直接切换骨架或补充观点指令重新生成，当前第 v
+              <p className="text-[13px] font-medium text-[#27251e]">
+                微循环调优
+              </p>
+              <p className="mt-0.5 text-[12px] font-normal text-[#72706b]">
+                初稿不合意时直接换骨架或补一句指令重写，当前第 v
                 {article.generation_count} 版
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant={microLoopMode === 'switch_template' ? 'secondary' : 'outline'}
+                variant="outline"
                 size="sm"
                 icon={<RefreshCw className="h-3.5 w-3.5" />}
                 onClick={() =>
@@ -522,11 +492,16 @@ export function DraftEditorPane({
                     prev === 'switch_template' ? 'none' : 'switch_template',
                   )
                 }
+                className={
+                  microLoopMode === 'switch_template'
+                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5] hover:bg-[#016a71] hover:text-[#faf8f5]'
+                    : undefined
+                }
               >
-                换模板重新生成
+                换个模板重写
               </Button>
               <Button
-                variant={microLoopMode === 'add_instruction' ? 'secondary' : 'outline'}
+                variant="outline"
                 size="sm"
                 icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
                 onClick={() =>
@@ -534,23 +509,28 @@ export function DraftEditorPane({
                     prev === 'add_instruction' ? 'none' : 'add_instruction',
                   )
                 }
+                className={
+                  microLoopMode === 'add_instruction'
+                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5] hover:bg-[#016a71] hover:text-[#faf8f5]'
+                    : undefined
+                }
               >
-                补充观点指令重新生成
+                补充观点微调
               </Button>
             </div>
           </div>
 
           {microLoopMode === 'switch_template' && (
-            <div className="mt-3 flex flex-col gap-2.5 rounded-lg border border-indigo-200 bg-white p-3 sm:flex-row sm:items-center">
+            <div className="mt-3 flex flex-col gap-2.5 rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] p-3 sm:flex-row sm:items-center">
               <select
                 value={resolvedAltTemplateId}
                 onChange={(e) => setAltTemplateId(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                className="flex-1 rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
               >
                 {activeTemplates.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
                     【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
-                    {tpl.id === currentTemplateId ? '（当前模板）' : ''}
+                    {tpl.id === currentTemplateId ? '（当前）' : ''}
                   </option>
                 ))}
               </select>
@@ -561,7 +541,7 @@ export function DraftEditorPane({
                   loading={isRegenerating}
                   onClick={handleConfirmSwitchTemplate}
                 >
-                  确认换模板重生成
+                  确认重写
                 </Button>
                 <Button
                   variant="ghost"
@@ -575,13 +555,13 @@ export function DraftEditorPane({
           )}
 
           {microLoopMode === 'add_instruction' && (
-            <div className="mt-3 space-y-2.5 rounded-lg border border-indigo-200 bg-white p-3">
+            <div className="mt-3 space-y-2.5 rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] p-3">
               <textarea
                 value={microInstruction}
                 onChange={(e) => setMicroInstruction(e.target.value)}
                 rows={2}
-                placeholder="输入补充观点或改写指令，例如：开头强化中小团队 30 元月成本的反差感，结尾给出 3 条可立即执行的权限检查动作..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                placeholder="输入补充观点或微调指令，例如：开头强化数据反差感，结尾给出 3 条可落地检查动作..."
+                className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5]/50 px-3 py-2 text-[13px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
               />
               <div className="flex items-center justify-end gap-2">
                 <Button
@@ -598,7 +578,7 @@ export function DraftEditorPane({
                   disabled={!microInstruction.trim()}
                   onClick={handleConfirmInstruction}
                 >
-                  按补充指令重生成
+                  按指令重写
                 </Button>
               </div>
             </div>
@@ -606,62 +586,51 @@ export function DraftEditorPane({
         </section>
       </div>
 
-      {/* Bottom Action Bar: Status Stepper + Save + Copy to WeChat + Export Markdown */}
-      <div className="flex flex-col gap-4 border-t border-slate-200 bg-slate-50/80 px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
-        {/* Status Stepper */}
+      {/* Bottom Clean Action Bar */}
+      <div className="flex flex-col gap-4 border-t border-[#e5e3de] bg-[#f4f1ea]/70 px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+        {/* Status PillChip Group */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs font-medium text-slate-500">
-            稿件状态：
-          </span>
-          {STATUS_SEQUENCE.map((statusKey, idx) => {
-            const isSelected = draftStatus === statusKey;
-            const currentIndex = STATUS_SEQUENCE.indexOf(draftStatus);
-            const isPassed = idx < currentIndex;
-            return (
-              <div key={statusKey} className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onStatusChange(statusKey)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-all ${
-                    isSelected
-                      ? statusKey === 'published'
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'bg-indigo-600 text-white shadow-sm'
-                      : isPassed
-                        ? 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
-                  }`}
-                >
-                  {ARTICLE_STATUS_LABELS[statusKey]}
-                </button>
-                {idx < STATUS_SEQUENCE.length - 1 && (
-                  <ArrowRight className="h-3 w-3 text-slate-300" />
-                )}
-              </div>
-            );
-          })}
+          {STATUS_SEQUENCE.map((statusKey) => (
+            <PillChip
+              key={statusKey}
+              active={draftStatus === statusKey}
+              onClick={() => onStatusChange(statusKey)}
+              className="px-2.5 py-1 text-[12px]"
+            >
+              {ARTICLE_STATUS_LABELS[statusKey]}
+            </PillChip>
+          ))}
 
           {draftStatus === 'published' && (
             <button
               type="button"
               onClick={onGoToArticles}
-              className="ml-1 text-xs font-medium text-emerald-700 underline-offset-2 hover:underline"
+              className="ml-1 text-[12px] font-normal text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
             >
-              去回填公众号链接 →
+              去回填发布链接 →
             </button>
           )}
         </div>
 
-        {/* Save & Export Actions */}
+        {/* Export / Save / Copy to WeChat Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={onDownloadMarkdown}
+          >
+            导出 Markdown
+          </Button>
           <Button
             variant="outline"
             size="sm"
             loading={isSaving}
             icon={<Save className="h-3.5 w-3.5" />}
             onClick={onSave}
+            title="保存修改（快捷键 Ctrl+S / Cmd+S）"
           >
-            保存修改
+            保存
           </Button>
           <Button
             variant="primary"
@@ -676,15 +645,7 @@ export function DraftEditorPane({
             }
             onClick={onCopyWechat}
           >
-            {justCopiedWechat ? '已复制公众号富文本' : '一键复制到公众号'}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Download className="h-3.5 w-3.5" />}
-            onClick={onDownloadMarkdown}
-          >
-            导出 Markdown
+            {justCopiedWechat ? '已复制到剪贴板' : '复制到公众号'}
           </Button>
         </div>
       </div>

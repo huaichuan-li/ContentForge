@@ -1,6 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Link2, MessageSquareText, Minus, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { Badge, Button, Modal } from '@/shared/components/ui';
+import {
+  CheckCircle2,
+  Link2,
+  MessageSquareText,
+  Minus,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-react';
+import { Badge, Button, Modal, PillChip, SectionLabel } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
   SELF_RATING_LABELS,
@@ -31,28 +38,21 @@ const STATUS_OPTIONS: ArticleStatus[] = [
 const RATING_OPTIONS: Array<{
   value: SelfRating;
   label: string;
-  activeClass: string;
   icon: typeof ThumbsUp;
 }> = [
   {
     value: 'good',
     label: SELF_RATING_LABELS.good,
-    activeClass:
-      'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300',
     icon: ThumbsUp,
   },
   {
     value: 'average',
     label: SELF_RATING_LABELS.average,
-    activeClass:
-      'border-amber-500 bg-amber-50 text-amber-800 ring-1 ring-amber-300',
     icon: Minus,
   },
   {
     value: 'poor',
     label: SELF_RATING_LABELS.poor,
-    activeClass:
-      'border-rose-500 bg-rose-50 text-rose-800 ring-1 ring-rose-300',
     icon: ThumbsDown,
   },
 ];
@@ -116,8 +116,8 @@ export function PublishBackfillModal({
       open={open}
       onClose={onClose}
       size="md"
-      title="标记已发与轻量复盘回填"
-      description="留存公众号真实发布证明，并记录一句复盘备注用于周度模板迭代。"
+      title="发布与复盘"
+      description="留存公众号正式发布链接，并记录一句轻量复盘备注用于后续模板迭代。"
       footer={
         <>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -142,46 +142,35 @@ export function PublishBackfillModal({
         className="space-y-5"
       >
         {/* Article context summary */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+        <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="slate">#{article.id}</Badge>
+            <Badge variant="default">#{article.id}</Badge>
             {article.template_name && (
-              <Badge variant="indigo">{article.template_name}</Badge>
+              <Badge variant="default">{article.template_name}</Badge>
             )}
           </div>
-          <p className="mt-2 text-sm font-semibold leading-snug text-slate-900">
+          <p className="mt-2 text-[15px] font-medium leading-[1.45] text-[#27251e]">
             {article.title}
           </p>
         </div>
 
         {/* Status selector */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-slate-700">
-            当前稿件状态
-          </label>
-          <div className="grid grid-cols-4 gap-2">
-            {STATUS_OPTIONS.map((opt) => {
-              const isSelected = status === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => {
-                    setStatus(opt);
-                    setValidationError('');
-                  }}
-                  className={`rounded-lg border px-3 py-2 text-xs font-medium transition-all ${
-                    isSelected
-                      ? opt === 'published'
-                        ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                        : 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  {ARTICLE_STATUS_LABELS[opt]}
-                </button>
-              );
-            })}
+          <SectionLabel>当前稿件状态</SectionLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            {STATUS_OPTIONS.map((opt) => (
+              <PillChip
+                key={opt}
+                active={status === opt}
+                onClick={() => {
+                  setStatus(opt);
+                  setValidationError('');
+                }}
+                className="px-3.5 py-1.5 text-[13px]"
+              >
+                {ARTICLE_STATUS_LABELS[opt]}
+              </PillChip>
+            ))}
           </div>
         </div>
 
@@ -189,12 +178,12 @@ export function PublishBackfillModal({
         <div className="space-y-1.5">
           <label
             htmlFor="publish-url-input"
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+            className="flex items-center gap-1.5 text-[12px] font-normal text-[#72706b]"
           >
-            <Link2 className="h-3.5 w-3.5 text-indigo-600" />
+            <Link2 className="h-3.5 w-3.5 text-[#72706b]" />
             公众号正式发布链接
             {status === 'published' && (
-              <span className="text-rose-600">* 已发必填</span>
+              <span className="text-[#9a3412]">* 已发必填</span>
             )}
           </label>
           <input
@@ -206,9 +195,9 @@ export function PublishBackfillModal({
               if (validationError) setValidationError('');
             }}
             placeholder="https://mp.weixin.qq.com/s/..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2.5 text-[14px] font-normal text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
           />
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[12px] font-normal text-[#92918b]">
             外部完成群发后粘贴永久链接，作为本周已发进度的真实证明。
           </p>
         </div>
@@ -216,32 +205,33 @@ export function PublishBackfillModal({
         {/* Self rating */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-700">
-              效果自评标签
-            </label>
+            <SectionLabel>效果自评</SectionLabel>
             {selfRating && (
               <button
                 type="button"
                 onClick={() => setSelfRating(null)}
-                className="text-[11px] text-slate-400 hover:text-slate-600"
+                className="text-[12px] font-normal text-[#92918b] transition-colors hover:text-[#27251e]"
               >
                 清除自评
               </button>
             )}
           </div>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             {RATING_OPTIONS.map((item) => {
               const Icon = item.icon;
               const isSelected = selfRating === item.value;
+              const isPoorSelected = isSelected && item.value === 'poor';
               return (
                 <button
                   key={item.value}
                   type="button"
                   onClick={() => setSelfRating(item.value)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-all ${
-                    isSelected
-                      ? item.activeClass
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                  className={`flex items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-[13px] font-medium transition-colors ${
+                    isPoorSelected
+                      ? 'border-[#dec7ba] bg-[#f7f0eb] text-[#9a3412]'
+                      : isSelected
+                        ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                        : 'border-[#d1d1cd] bg-transparent text-[#27251e] hover:bg-[#f2efe9]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -250,8 +240,8 @@ export function PublishBackfillModal({
               );
             })}
           </div>
-          <p className="text-[11px] text-slate-400">
-            评为「好」的爆文可在列表或周复盘中一键送回模板库提炼新结构；多次「差」则可去模板库停用该骨架。
+          <p className="text-[12px] font-normal text-[#92918b]">
+            评为「好」的稿件可一键送回模板库提炼结构；多次「差」可在周复盘里去停用该模板。
           </p>
         </div>
 
@@ -259,9 +249,9 @@ export function PublishBackfillModal({
         <div className="space-y-1.5">
           <label
             htmlFor="review-note-input"
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+            className="flex items-center gap-1.5 text-[12px] font-normal text-[#72706b]"
           >
-            <MessageSquareText className="h-3.5 w-3.5 text-indigo-600" />
+            <MessageSquareText className="h-3.5 w-3.5 text-[#72706b]" />
             一句复盘备注
           </label>
           <textarea
@@ -270,12 +260,12 @@ export function PublishBackfillModal({
             value={reviewNote}
             onChange={(e) => setReviewNote(e.target.value)}
             placeholder="例如：反差数字开头完读率明显拉高，但第三段案例偏长，下次控制在 200 字内..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3.5 py-2.5 text-[14px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
           />
         </div>
 
         {validationError && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+          <div className="rounded-[12px] border border-[#dec7ba] bg-[#f7f0eb] px-3.5 py-2.5 text-[13px] font-normal text-[#9a3412]">
             {validationError}
           </div>
         )}

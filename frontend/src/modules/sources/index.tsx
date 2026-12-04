@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Activity,
+  AlertCircle,
   ArrowUpDown,
-  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Database,
+  FileCode2,
   FilePlus2,
   Filter,
   Globe,
+  History,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Rss,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -24,6 +28,7 @@ import {
   EmptyState,
   NoticeBanner,
   PageHeader,
+  PillChip,
 } from '@/shared/components/ui';
 import type {
   ManualMaterialPayload,
@@ -37,29 +42,39 @@ import {
   createSource,
   deleteMaterial,
   deleteSource,
+  enrichMaterialContent,
   fetchAllSources,
   fetchDueSources,
   fetchSourceNow,
+  getHealthSummary,
   getSchedulerStatus,
   listMaterials,
   listSources,
   toggleScheduler,
   toggleSource,
+  updateMaterial,
   updateSource,
 } from './api';
+import { EditMaterialModal } from './EditMaterialModal';
 import { FetchSummaryCard, type FetchSummaryState } from './FetchSummaryCard';
 import { ManualMaterialModal } from './ManualMaterialModal';
 import { MaterialPoolTab } from './MaterialPoolTab';
+import { OpmlModal } from './OpmlModal';
 import { SchedulerBar } from './SchedulerBar';
 import { SourceFormModal } from './SourceFormModal';
 import type {
   EnrichedSource,
+  MaterialUpdatePayload,
+  OpmlImportResult,
   SchedulerStatus,
+  SourceHealthSummary,
   SourceSortBy,
 } from './types';
 import {
   formatDateTime,
   formatDedupReason,
+  formatDurationMs,
+  formatFetchModeLabel,
   formatInterval,
   formatShortDateTime,
 } from './utils';
@@ -89,6 +104,10 @@ export function SourcesPage() {
   );
   const [sourceSortBy, setSourceSortBy] = useState<SourceSortBy>('id');
 
+  // 健康概览 & 最近抓取日志
+  const [healthSummary, setHealthSummary] = useState<SourceHealthSummary | null>(null);
+  const [logsExpanded, setLogsExpanded] = useState(false);
+
   // Tab 2: 原始素材池 + 多维筛选
   const [materials, setMaterials] = useState<Material[]>([]);
   const [knownTags, setKnownTags] = useState<string[]>([]);
@@ -112,6 +131,7 @@ export function SourcesPage() {
   const [deletingSourceId, setDeletingSourceId] = useState<number | null>(null);
   const [deletingMaterialId, setDeletingMaterialId] = useState<number | null>(null);
   const [convertingMaterialId, setConvertingMaterialId] = useState<number | null>(null);
+  const [enrichingMaterialId, setEnrichingMaterialId] = useState<number | null>(null);
 
   // 弹窗状态
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
@@ -120,6 +140,11 @@ export function SourcesPage() {
 
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'pool' | 'studio' | null>(null);
+
+  const [opmlModalOpen, setOpmlModalOpen] = useState(false);
+
+  const [editingMaterial, setEditingMaterial] = useState<Material | null>(null);
+  const [savingMaterial, setSavingMaterial] = useState(false);
 
   // 反馈与抓取明细汇总
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -152,12 +177,22 @@ export function SourcesPage() {
       setFeedback({
         variant: 'error',
         title: '加载订阅源失败',
-        message: err instanceof Error ? err.message : '请检查后端服务状态',
+        message: err instanceof Error ? err.message : '请检查本地服务状态',
       });
     } finally {
       setLoadingSources(false);
     }
   }, [sourceTypeFilter, sourceActiveFilter, sourceSearch, sourceSortBy]);
+
+  const loadHealthSummary = useCallback(async () => {
+    try {
+      const res = await getHealthSummary();
+      setHealthSummary(res.data);
+      if (res.fromMock) setIsMockMode(true);
+    } catch {
+      // Non-blocking health telemetry.
+    }
+  }, []);
 
   const loadScheduler = useCallback(async () => {
     setLoadingScheduler(true);
@@ -191,7 +226,6 @@ export function SourcesPage() {
       setMaterials(res.data);
       if (res.fromMock) setIsMockMode(true);
 
-      // 收集已见过的标签，供顶部快筛 chip 展示
       setKnownTags((prev) => {
         const next = new Set(prev);
         for (const item of res.data) {
@@ -205,7 +239,7 @@ export function SourcesPage() {
       setFeedback({
         variant: 'error',
         title: '加载原始素材池失败',
-        message: err instanceof Error ? err.message : '请检查后端服务状态',
+        message: err instanceof Error ? err.message : '请检查本地服务状态',
       });
     } finally {
       setLoadingMaterials(false);
@@ -221,7 +255,8 @@ export function SourcesPage() {
   useEffect(() => {
     void loadAllSourcesSummary();
     void loadScheduler();
-  }, [loadAllSourcesSummary, loadScheduler]);
+    void loadHealthSummary();
+  }, [loadAllSourcesSummary, loadScheduler, loadHealthSummary]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -243,22 +278,39 @@ export function SourcesPage() {
       loadFilteredSources(),
       loadMaterials(),
       loadScheduler(),
+      loadHealthSummary(),
     ]);
-  }, [loadAllSourcesSummary, loadFilteredSources, loadMaterials, loadScheduler]);
+  }, [
+    loadAllSourcesSummary,
+    loadFilteredSources,
+    loadMaterials,
+    loadScheduler,
+    loadHealthSummary,
+  ]);
 
   const stats = useMemo(() => {
     const base = allSources.length > 0 ? allSources : sources;
     const activeCount = base.filter((item) => item.is_active).length;
-    const rssCount = base.filter((item) => item.source_type === 'rss').length;
-    const dueCount = base.filter((item) => item.is_due).length;
+    const rssSources = base.filter((item) => item.source_type === 'rss');
+
+    const fallbackHealthy = rssSources.filter(
+      (s) => s.health && s.health.last_status !== 'failed',
+    ).length;
+    const fallbackFailing = rssSources.filter(
+      (s) => s.health && s.health.last_status === 'failed',
+    ).length;
+    const fallbackUntested = Math.max(rssSources.length - fallbackHealthy - fallbackFailing, 0);
+
     return {
       totalSources: base.length,
       activeCount,
-      rssCount,
-      dueCount,
+      rssCount: rssSources.length,
       totalMaterials: materials.length,
+      healthyCount: healthSummary?.healthy_count ?? fallbackHealthy,
+      failingCount: healthSummary?.failing_count ?? fallbackFailing,
+      untestedCount: healthSummary?.untested_count ?? fallbackUntested,
     };
-  }, [allSources, sources, materials]);
+  }, [allSources, sources, materials, healthSummary]);
 
   const hasSourceFilters = Boolean(
     sourceSearch.trim() ||
@@ -301,14 +353,14 @@ export function SourcesPage() {
       setFeedback({
         variant: 'info',
         message: nextEnabled
-          ? '已开启定时自动采集调度器，系统将按轮询周期自动抓取到期 RSS 源。'
-          : '已暂停定时自动采集调度器，你仍可随时点击「全部立即抓取」或「仅抓到期源」。',
+          ? '已开启定时自动采集调度（配置持久化，重启不丢失），系统将按轮询周期自动抓取到期 RSS 源。'
+          : '已暂停定时自动采集调度，你仍可随时点击「全部立即抓取」或「仅抓到期源」。',
       });
     } catch (err) {
       setFeedback({
         variant: 'error',
-        title: '切换定时采集调度器失败',
-        message: err instanceof Error ? err.message : '请检查后端服务状态',
+        title: '切换定时采集调度失败',
+        message: err instanceof Error ? err.message : '请检查本地服务状态',
       });
     } finally {
       setTogglingScheduler(false);
@@ -390,7 +442,12 @@ export function SourcesPage() {
         });
       }
       setSourceModalOpen(false);
-      await Promise.all([loadAllSourcesSummary(), loadFilteredSources(), loadScheduler()]);
+      await Promise.all([
+        loadAllSourcesSummary(),
+        loadFilteredSources(),
+        loadScheduler(),
+        loadHealthSummary(),
+      ]);
     } finally {
       setSavingSource(false);
     }
@@ -408,7 +465,12 @@ export function SourcesPage() {
         variant: 'info',
         message: `已删除订阅源「${source.name}」`,
       });
-      await Promise.all([loadAllSourcesSummary(), loadFilteredSources(), loadScheduler()]);
+      await Promise.all([
+        loadAllSourcesSummary(),
+        loadFilteredSources(),
+        loadScheduler(),
+        loadHealthSummary(),
+      ]);
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -428,7 +490,12 @@ export function SourcesPage() {
         variant: 'info',
         message: `订阅源「${source.name}」已切换为${res.data.is_active ? '启用' : '停用'}`,
       });
-      await Promise.all([loadAllSourcesSummary(), loadFilteredSources(), loadScheduler()]);
+      await Promise.all([
+        loadAllSourcesSummary(),
+        loadFilteredSources(),
+        loadScheduler(),
+        loadHealthSummary(),
+      ]);
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -445,7 +512,7 @@ export function SourcesPage() {
       const res = await fetchSourceNow(source.id);
       if (res.fromMock) setIsMockMode(true);
       setFetchSummary({
-        title: `已完成「${source.name}」立即抓取`,
+        title: `「${source.name}」单源抓取结果`,
         result: res.data,
       });
       setFeedback(null);
@@ -480,6 +547,22 @@ export function SourcesPage() {
       });
     } finally {
       setFetchingAll(false);
+    }
+  };
+
+  const handleOpmlImported = (result: OpmlImportResult) => {
+    void Promise.all([
+      loadAllSourcesSummary(),
+      loadFilteredSources(),
+      loadScheduler(),
+      loadHealthSummary(),
+    ]);
+    if (result.imported_count > 0) {
+      setFeedback({
+        variant: 'success',
+        title: 'OPML 批量导入成功',
+        message: `共解析 ${result.total_found} 个订阅源，成功新增 ${result.imported_count} 个，重复跳过 ${result.skipped_count} 个。`,
+      });
     }
   };
 
@@ -519,8 +602,65 @@ export function SourcesPage() {
     }
   };
 
+  const handleSaveMaterialEdit = async (materialId: number, payload: MaterialUpdatePayload) => {
+    setSavingMaterial(true);
+    try {
+      const res = await updateMaterial(materialId, payload);
+      if (res.fromMock) setIsMockMode(true);
+      setMaterials((prev) => prev.map((item) => (item.id === materialId ? res.data : item)));
+      setEditingMaterial(null);
+      setFeedback({
+        variant: 'success',
+        title: '素材补料已保存',
+        message: `已更新「${res.data.title}」的正文与元数据（正文共 ${res.data.content.length} 字）。`,
+      });
+      await loadMaterials();
+    } finally {
+      setSavingMaterial(false);
+    }
+  };
+
+  const handleEnrichMaterial = async (material: Material) => {
+    setEnrichingMaterialId(material.id);
+    try {
+      const res = await enrichMaterialContent(material.id);
+      if (res.fromMock) setIsMockMode(true);
+      setMaterials((prev) =>
+        prev.map((item) => (item.id === material.id ? res.data.material : item)),
+      );
+      if (res.data.enriched) {
+        setFeedback({
+          variant: 'success',
+          title: `原文全文已补全（+${res.data.added_chars} 字）`,
+          message: `已为「${res.data.material.title}」补齐原文正文内容（当前共 ${res.data.material.content.length} 字），展开即可核验。`,
+        });
+      } else if (res.data.error) {
+        setFeedback({
+          variant: 'warning',
+          title: '抓取原文全文未成功',
+          message: `${res.data.error}。可点击「编辑补料」手动粘贴补充正文。`,
+        });
+      } else {
+        setFeedback({
+          variant: 'info',
+          message: `「${res.data.material.title}」当前正文内容已足够完整，无需额外补全。`,
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        variant: 'error',
+        title: '抓取原文全文失败',
+        message: err instanceof Error ? err.message : '请稍后重试或点击「编辑补料」手动粘贴正文',
+      });
+    } finally {
+      setEnrichingMaterialId(null);
+    }
+  };
+
   const handleDeleteMaterial = async (material: Material) => {
-    const confirmed = window.confirm(`确认从原始素材池删除「${material.title}」吗？此操作不可撤销。`);
+    const confirmed = window.confirm(
+      `确认从原始素材池删除「${material.title}」吗？此操作不可撤销。`,
+    );
     if (!confirmed) return;
 
     setDeletingMaterialId(material.id);
@@ -554,26 +694,34 @@ export function SourcesPage() {
       setFeedback({
         variant: 'error',
         title: '转写稿件失败',
-        message: err instanceof Error ? err.message : '无法为该素材创建选题并进入工作台',
+        message: err instanceof Error ? err.message : '无法为该素材创建选题并进入写作台',
       });
     } finally {
       setConvertingMaterialId(null);
     }
   };
 
+  const recentRuns = healthSummary?.recent_runs ?? [];
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        step="01 · 采集层"
-        title="信息源管理"
-        description="管理 RSS 自动订阅源、定时采集调度与非 RSS 手动补料通道；系统执行 URL 归一去重 + 标题相似去重，沉淀可溯源的一手原始素材池。"
+        title="订阅与素材"
+        description="管理常用 RSS 订阅与原始素材池，系统自动去重并保留原文溯源"
         badge={
-          <Badge variant="indigo" dot>
+          <Badge variant="slate">
             {stats.activeCount} / {stats.totalSources} 启用中
           </Badge>
         }
         actions={
           <>
+            <Button
+              variant="outline"
+              icon={<FileCode2 className="h-4 w-4" />}
+              onClick={() => setOpmlModalOpen(true)}
+            >
+              OPML 导入/导出
+            </Button>
             <Button
               variant="outline"
               icon={<FilePlus2 className="h-4 w-4" />}
@@ -582,7 +730,7 @@ export function SourcesPage() {
               手动录入素材
             </Button>
             <Button
-              variant="secondary"
+              variant="outline"
               icon={<RefreshCw className="h-4 w-4" />}
               loading={fetchingAll}
               disabled={fetchingDue}
@@ -602,9 +750,9 @@ export function SourcesPage() {
       />
 
       {isMockMode ? (
-        <NoticeBanner variant="info" title="当前处于本地演示数据模式">
-          未检测到在线 FastAPI 后端，界面已自动切换为内置示例数据，支持完整体验定时调度、RSS 连通测试、透明去重明细、网页解析填充与素材一键转写稿。
-        </NoticeBanner>
+        <p className="text-[12px] text-[#92918b]">
+          当前正在使用内置示例数据预览，连接本地服务后可实时拉取真实 RSS 与网页全文。
+        </p>
       ) : null}
 
       {/* 定时自动采集调度控制条 */}
@@ -649,64 +797,151 @@ export function SourcesPage() {
         </NoticeBanner>
       ) : null}
 
-      {/* 顶部 Tab 切换 + 轻量采集统计 */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-          <button
-            type="button"
+      {/* 顶部 PillChip Tab 切换 + RSS 健康概览 + 最近抓取日志 */}
+      <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <PillChip
+            active={activeTab === 'sources'}
+            icon={<Rss className="h-3.5 w-3.5" />}
+            count={stats.totalSources}
             onClick={() => setActiveTab('sources')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              activeTab === 'sources'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
           >
-            <Rss className="h-4 w-4" />
             订阅源列表
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs ${
-                activeTab === 'sources'
-                  ? 'bg-indigo-500/70 text-white'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {stats.totalSources}
-            </span>
-          </button>
-          <button
-            type="button"
+          </PillChip>
+          <PillChip
+            active={activeTab === 'materials'}
+            icon={<Database className="h-3.5 w-3.5" />}
+            count={stats.totalMaterials}
             onClick={() => setActiveTab('materials')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              activeTab === 'materials'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
           >
-            <Database className="h-4 w-4" />
             原始素材池（已去重）
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs ${
-                activeTab === 'materials'
-                  ? 'bg-indigo-500/70 text-white'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {stats.totalMaterials}
-            </span>
-          </button>
+          </PillChip>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-            RSS 源 <strong className="text-slate-800">{stats.rssCount}</strong> 个
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-            去重策略：追踪参数归一 URL Hash + 标题相似度 ≥ 85%
-          </span>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <div
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 ${
+              stats.failingCount > 0
+                ? 'border-[#dec7ba] bg-[#f7f0eb] text-[#9a3412]'
+                : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b]'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>
+              RSS 健康：<span className="font-medium text-[#27251e]">健康 {stats.healthyCount}</span>
+              {' / '}
+              <span
+                className={
+                  stats.failingCount > 0
+                    ? 'font-medium text-[#9a3412]'
+                    : 'font-medium text-[#27251e]'
+                }
+              >
+                异常 {stats.failingCount}
+              </span>
+              {' / '}
+              <span>未测 {stats.untestedCount}</span>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setLogsExpanded((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[12px] transition-colors ${
+              logsExpanded
+                ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                : 'border-[#d1d1cd] bg-transparent text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            <span>最近抓取日志 ({recentRuns.length})</span>
+            {logsExpanded ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       </div>
+
+      {/* 可展开的「最近抓取日志」 */}
+      {logsExpanded ? (
+        <Card
+          title="最近抓取运行日志"
+          description="持久化记录最近 30 次单源 / 批量 / 定时抓取结果、耗时与异常原因。"
+          padding="none"
+          actions={
+            <Button
+              size="xs"
+              variant="ghost"
+              icon={<RefreshCw className="h-3 w-3" />}
+              onClick={() => void loadHealthSummary()}
+            >
+              刷新日志
+            </Button>
+          }
+        >
+          {recentRuns.length === 0 ? (
+            <div className="px-5 py-6 text-center text-[12px] text-[#92918b]">
+              暂无抓取运行记录，点击「立即抓取」或「全部立即抓取」后将自动留档。
+            </div>
+          ) : (
+            <div className="max-h-72 overflow-auto">
+              <table className="min-w-full divide-y divide-[#e5e3de] text-[12px]">
+                <thead className="sticky top-0 bg-[#f4f1ea] text-[#72706b]">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-medium">时间</th>
+                    <th className="px-4 py-2 text-left font-medium">对象</th>
+                    <th className="px-4 py-2 text-left font-medium">抓取状态</th>
+                    <th className="px-4 py-2 text-right font-medium">扫描 / 新增 / 去重</th>
+                    <th className="px-4 py-2 text-right font-medium">耗时</th>
+                    <th className="px-4 py-2 text-left font-medium">异常说明</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e5e3de]">
+                  {recentRuns.map((run, idx) => {
+                    const modeInfo = formatFetchModeLabel(
+                      run.fetch_mode,
+                      run.fetch_mode === 'failed' || Boolean(run.error_message),
+                    );
+                    return (
+                      <tr
+                        key={`${run.timestamp}-${run.source_id ?? 'batch'}-${idx}`}
+                        className={run.fetch_mode === 'failed' ? 'bg-[#f7f0eb]/60' : undefined}
+                      >
+                        <td className="whitespace-nowrap px-4 py-2 tabular-nums text-[#92918b]">
+                          {formatShortDateTime(run.timestamp)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2 font-medium text-[#27251e]">
+                          {run.source_name}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2">
+                          <Badge variant={modeInfo.variant}>{modeInfo.label}</Badge>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums text-[#72706b]">
+                          {run.fetched_count} /{' '}
+                          <span className="font-medium text-[#27251e]">{run.inserted_count}</span> /{' '}
+                          {run.deduplicated_count}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums text-[#92918b]">
+                          {formatDurationMs(run.duration_ms) || '--'}
+                        </td>
+                        <td className="px-4 py-2 text-[#72706b]">
+                          {run.error_message ? (
+                            <span className="text-[#9a3412]">{run.error_message}</span>
+                          ) : (
+                            <span className="text-[#92918b]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : null}
 
       {/* Tab 1: 订阅源列表 */}
       {activeTab === 'sources' ? (
@@ -715,24 +950,24 @@ export function SourcesPage() {
           <Card padding="sm">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#92918b]" />
                 <input
                   type="text"
                   value={sourceSearch}
                   onChange={(e) => setSourceSearch(e.target.value)}
-                  placeholder="搜索订阅源名称、标签、所属 IP 或 URL..."
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  placeholder="搜索订阅源名称、标签、所属 IP 或 URL…"
+                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] py-2 pl-9 pr-3 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:bg-[#fdfbfa] focus:outline-none"
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Filter className="h-4 w-4 shrink-0 text-slate-400" />
+                <Filter className="h-4 w-4 shrink-0 text-[#92918b]" />
 
                 <select
                   aria-label="按类型筛选订阅源"
                   value={sourceTypeFilter}
                   onChange={(e) => setSourceTypeFilter(e.target.value as SourceType | 'all')}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
                 >
                   <option value="all">全部类型</option>
                   <option value="rss">RSS 优先</option>
@@ -745,7 +980,7 @@ export function SourcesPage() {
                   onChange={(e) =>
                     setSourceActiveFilter(e.target.value as 'all' | 'active' | 'inactive')
                   }
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
                 >
                   <option value="all">全部状态</option>
                   <option value="active">仅看启用</option>
@@ -753,12 +988,12 @@ export function SourcesPage() {
                 </select>
 
                 <div className="inline-flex items-center gap-1.5">
-                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
                   <select
                     aria-label="订阅源排序方式"
                     value={sourceSortBy}
                     onChange={(e) => setSourceSortBy(e.target.value as SourceSortBy)}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
                   >
                     <option value="id">默认排序（最新创建）</option>
                     <option value="weight">权重从高到低</option>
@@ -782,16 +1017,16 @@ export function SourcesPage() {
 
           {loadingSources ? (
             <Card padding="lg">
-              <div className="py-10 text-center text-sm text-slate-500">正在加载订阅源配置...</div>
+              <div className="py-10 text-center text-[14px] text-[#72706b]">正在加载订阅源配置…</div>
             </Card>
           ) : sources.length === 0 ? (
             <EmptyState
               icon={<Rss className="h-5 w-5" />}
-              title={hasSourceFilters ? '当前筛选条件下暂无订阅源' : '还没有配置任何信息源'}
+              title={hasSourceFilters ? '当前筛选条件下暂无订阅源' : '还没有配置任何订阅源'}
               description={
                 hasSourceFilters
                   ? '请尝试清空关键词或放宽类型与状态筛选条件。'
-                  : '先添加 3–5 个高质量行业 RSS 订阅源（弹窗内置一键推荐模板），或通过「手动录入素材」快速补充一手资讯。'
+                  : '先添加 3–5 个高质量行业 RSS 订阅源（支持一键推荐模板或 OPML 批量导入），或通过「手动录入素材」补充一手资讯。'
               }
               action={
                 hasSourceFilters ? (
@@ -799,50 +1034,81 @@ export function SourcesPage() {
                     清空筛选条件
                   </Button>
                 ) : (
-                  <Button icon={<Plus className="h-4 w-4" />} onClick={handleOpenCreateSource}>
-                    新增首个订阅源
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button icon={<Plus className="h-4 w-4" />} onClick={handleOpenCreateSource}>
+                      新增首个订阅源
+                    </Button>
+                    <Button
+                      variant="outline"
+                      icon={<FileCode2 className="h-4 w-4" />}
+                      onClick={() => setOpmlModalOpen(true)}
+                    >
+                      OPML 批量导入
+                    </Button>
+                  </div>
                 )
               }
             />
           ) : (
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 gap-3.5">
               {sources.map((source) => {
                 const isFetching = fetchingSourceId === source.id;
                 const isToggling = togglingSourceId === source.id;
                 const isDeleting = deletingSourceId === source.id;
                 const materialCount = source.material_count ?? 0;
+                const health = source.health;
+                const isHealthFailed = health?.last_status === 'failed';
+                const healthDuration = formatDurationMs(health?.last_duration_ms);
 
                 return (
                   <Card
                     key={source.id}
-                    padding="md"
-                    highlighted={Boolean(source.is_due)}
-                    className={!source.is_active ? 'bg-slate-50/70 opacity-85' : undefined}
+                    padding="sm"
+                    className={
+                      isHealthFailed
+                        ? 'border-[#dec7ba] bg-[#fdfbfa]'
+                        : !source.is_active
+                          ? 'opacity-70'
+                          : undefined
+                    }
                   >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0 flex-1 space-y-2.5">
+                    <div className="flex flex-col gap-3.5 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-semibold text-slate-900">{source.name}</h3>
-                          <Badge variant={source.source_type === 'rss' ? 'indigo' : 'amber'}>
+                          <h3 className="text-[16px] font-medium text-[#27251e]">{source.name}</h3>
+                          <Badge variant="slate">
                             {source.source_type === 'rss' ? 'RSS 优先' : '手动录入'}
                           </Badge>
-                          <Badge variant={source.is_active ? 'emerald' : 'slate'} dot>
-                            {source.is_active ? '已启用' : '已停用'}
-                          </Badge>
-                          {source.is_due ? (
-                            <Badge variant="amber" dot>
-                              已到期待抓
-                            </Badge>
+                          {!source.is_active ? <Badge variant="slate">已停用</Badge> : null}
+                          {source.is_due ? <Badge variant="teal">已到期待抓</Badge> : null}
+
+                          {/* 单源健康状态徽章 */}
+                          {source.source_type === 'rss' && health ? (
+                            health.last_status === 'failed' ? (
+                              <Badge variant="rose">
+                                最近抓取失败（连续 {Math.max(1, health.consecutive_failures)} 次）
+                              </Badge>
+                            ) : health.last_status === 'not_modified' ? (
+                              <Badge variant="slate">
+                                304 缓存健康{healthDuration ? ` · ${healthDuration}` : ''}
+                              </Badge>
+                            ) : health.last_status === 'fallback' ? (
+                              <Badge variant="slate">Mock 演示源</Badge>
+                            ) : (
+                              <Badge variant="slate">
+                                抓取健康{healthDuration ? ` · ${healthDuration}` : ''}
+                              </Badge>
+                            )
                           ) : null}
-                          <Badge variant="sky">所属 IP：{source.ip_topic}</Badge>
-                          <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                            权重 {source.weight}/10
+
+                          <span className="text-[12px] text-[#92918b]">
+                            IP：{source.ip_topic} · 权重 {source.weight}/10
                           </span>
+
                           <button
                             type="button"
                             onClick={() => handleJumpToSourceMaterials(source.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100"
+                            className="inline-flex items-center gap-1 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2.5 py-0.5 text-[11px] text-[#27251e] transition-colors hover:border-[#016a71] hover:text-[#016a71]"
                             title="点击跳转到原始素材池并按该源筛选"
                           >
                             <Database className="h-3 w-3" />
@@ -850,117 +1116,131 @@ export function SourcesPage() {
                           </button>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600">
+                        {/* 失败原因行内直出（克制锈红） */}
+                        {isHealthFailed && health?.last_error ? (
+                          <div className="flex items-start gap-2 rounded-[12px] border border-[#dec7ba] bg-[#f7f0eb] px-3 py-2 text-[12px] text-[#9a3412]">
+                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <span className="font-medium">最近错误：</span>
+                              <span>{health.last_error}</span>
+                              {health.last_checked_at ? (
+                                <span className="ml-2 text-[11px] opacity-80">
+                                  ({formatShortDateTime(health.last_checked_at)})
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] text-[#72706b]">
                           <span className="inline-flex max-w-full items-center gap-1.5">
-                            <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <Globe className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
                             {source.url ? (
                               <a
                                 href={source.url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="truncate text-indigo-600 hover:underline"
+                                className="truncate text-[#72706b] hover:text-[#27251e] hover:underline"
                                 title={source.url}
                               >
                                 {source.url}
                               </a>
                             ) : (
-                              <span className="text-slate-400">
+                              <span className="text-[#92918b]">
                                 无固定 RSS 链接（手动补料通道）
                               </span>
                             )}
                           </span>
 
                           <span className="inline-flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            抓取频率：
-                            <strong className="font-medium text-slate-800">
+                            <Clock className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
+                            频率：
+                            <span className="text-[#27251e]">
                               {source.source_type === 'manual'
                                 ? '按需手动'
                                 : formatInterval(source.fetch_interval_minutes)}
-                            </strong>
+                            </span>
                           </span>
 
-                          <span className="inline-flex items-center gap-1.5">
+                          <span>
                             最近抓取：
-                            <strong className="font-medium text-slate-800">
+                            <span className="text-[#27251e]">
                               {formatDateTime(source.last_fetched_at)}
-                            </strong>
+                            </span>
                           </span>
 
                           {source.source_type === 'rss' && source.is_active ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              下次定时抓取：
-                              <strong
+                            <span>
+                              下次定时：
+                              <span
                                 className={
                                   source.is_due
-                                    ? 'font-semibold text-amber-700'
-                                    : 'font-medium text-slate-800'
+                                    ? 'font-medium text-[#27251e]'
+                                    : 'text-[#27251e]'
                                 }
                               >
                                 {source.is_due
-                                  ? '已到期（等待抓取）'
-                                  : formatShortDateTime(source.next_fetch_at, '按调度计划')}
-                              </strong>
+                                  ? '已到期'
+                                  : formatShortDateTime(source.next_fetch_at, '按计划')}
+                              </span>
                             </span>
                           ) : null}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          {source.tags.length > 0 ? (
-                            source.tags.map((tag) => (
+                        {source.tags.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {source.tags.map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600"
+                                className="rounded-full border border-[#e5e3de] bg-[#faf8f5] px-2 py-0.5 text-[11px] text-[#72706b]"
                               >
                                 #{tag}
                               </span>
-                            ))
-                          ) : (
-                            <span className="text-xs text-slate-400">暂无标签</span>
-                          )}
-                        </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
 
                       {/* 右侧操作与启停开关 */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-100 pt-3 lg:border-t-0 lg:pt-0">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#e5e3de] pt-3 lg:border-t-0 lg:pt-0">
                         <button
                           type="button"
                           role="switch"
                           aria-checked={source.is_active}
                           disabled={isToggling}
                           onClick={() => void handleToggleSource(source)}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          className="inline-flex items-center gap-2 rounded-[6px] border border-[#d1d1cd] bg-transparent px-2.5 py-1.5 text-[12px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
                           title="切换启用/停用状态"
                         >
                           <span
                             className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                              source.is_active ? 'bg-emerald-500' : 'bg-slate-300'
+                              source.is_active ? 'bg-[#016a71]' : 'bg-[#d1d1cd]'
                             }`}
                           >
                             <span
-                              className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                              className={`inline-block h-3 w-3 transform rounded-full bg-[#faf8f5] transition-transform ${
                                 source.is_active ? 'translate-x-3.5' : 'translate-x-0.5'
                               }`}
                             />
                           </span>
-                          {source.is_active ? '启用' : '停用'}
+                          <span>{source.is_active ? '启用' : '停用'}</span>
                         </button>
 
                         {source.source_type === 'rss' ? (
                           <Button
                             size="sm"
-                            variant={source.is_due ? 'primary' : 'secondary'}
+                            variant={source.is_due || isHealthFailed ? 'primary' : 'outline'}
                             icon={<RefreshCw className="h-3.5 w-3.5" />}
                             loading={isFetching}
                             disabled={!source.is_active || fetchingAll || fetchingDue}
                             onClick={() => void handleFetchSingle(source)}
                           >
-                            立即抓取
+                            {isHealthFailed ? '重试抓取' : '立即抓取'}
                           </Button>
                         ) : (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="outline"
                             icon={<FilePlus2 className="h-3.5 w-3.5" />}
                             onClick={() => setManualModalOpen(true)}
                           >
@@ -980,7 +1260,7 @@ export function SourcesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                          icon={<Trash2 className="h-3.5 w-3.5 text-[#9a3412]" />}
                           loading={isDeleting}
                           onClick={() => void handleDeleteSource(source)}
                           aria-label={`删除 ${source.name}`}
@@ -1008,12 +1288,15 @@ export function SourcesPage() {
           selectedHours={materialHoursFilter}
           deletingMaterialId={deletingMaterialId}
           convertingMaterialId={convertingMaterialId}
+          enrichingMaterialId={enrichingMaterialId}
           onSearchQueryChange={setMaterialSearch}
           onSourceFilterChange={setMaterialSourceFilterId}
           onTagChange={setMaterialTagFilter}
           onHoursChange={setMaterialHoursFilter}
           onResetFilters={handleResetMaterialFilters}
           onOpenManualModal={() => setManualModalOpen(true)}
+          onEditMaterial={(material) => setEditingMaterial(material)}
+          onEnrichMaterial={(material) => void handleEnrichMaterial(material)}
           onDeleteMaterial={(material) => void handleDeleteMaterial(material)}
           onConvertToTopic={(material) => void handleConvertMaterialToTopic(material)}
         />
@@ -1032,6 +1315,21 @@ export function SourcesPage() {
         submittingMode={manualSubmittingMode}
         onClose={() => setManualModalOpen(false)}
         onSubmit={handleManualMaterialSubmit}
+      />
+
+      <OpmlModal
+        open={opmlModalOpen}
+        rssCount={stats.rssCount}
+        onClose={() => setOpmlModalOpen(false)}
+        onImported={handleOpmlImported}
+      />
+
+      <EditMaterialModal
+        open={editingMaterial !== null}
+        material={editingMaterial}
+        submitting={savingMaterial}
+        onClose={() => setEditingMaterial(null)}
+        onSubmit={handleSaveMaterialEdit}
       />
     </div>
   );

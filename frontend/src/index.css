@@ -2,20 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --cf-parchment: #faf8f5;
+  --cf-soft-paper: #fdfbfa;
+  --cf-rail: #f4f1ea;
+  --cf-warm-mist: #d1d1cd;
+  --cf-ash: #92918b;
+  --cf-graphite: #72706b;
+  --cf-ink: #27251e;
+  --cf-pure-black: #000000;
+  --cf-deep-teal: #016a71;
+  --cf-rust-text: #9a3412;
+  --cf-rust-bg: #f7f0eb;
+  --cf-rust-border: #dec7ba;
+  --cf-shadow-subtle: 0 1px 2px 0 rgba(0, 0, 0, 0.08);
+}
+
 @layer base {
   html {
     font-family:
+      'Inter',
       'PingFang SC',
       'Hiragino Sans GB',
       'Microsoft YaHei',
-      'Noto Sans SC',
-      Inter,
       ui-sans-serif,
       system-ui,
-      -apple-system,
       sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--cf-parchment);
+    color: var(--cf-ink);
+    font-weight: 400;
+    letter-spacing: 0;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -23,14 +39,17 @@
   body {
     margin: 0;
     min-height: 100vh;
-    background-color: #f8fafc;
+    background-color: var(--cf-parchment);
+    color: var(--cf-ink);
+    font-weight: 400;
+    letter-spacing: 0;
   }
 }
 
-/* Subtle custom scrollbars for editorial studio panels */
+/* Subtle warm-parchment scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: #d1d1cd transparent;
 }
 
 *::-webkit-scrollbar {
@@ -43,48 +62,65 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
+  background-color: #d1d1cd;
   border-radius: 9999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8;
+  background-color: #92918b;
 }
 
-/* Clean Chinese editorial prose styling for markdown previews */
+/* Subtle Perplexity-style Deep Teal decorative focus ring for hero/search inputs */
+.cf-hero-glow {
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.cf-hero-glow:focus-within {
+  border-color: rgba(1, 106, 113, 0.45);
+  box-shadow: 0 0 0 3px rgba(1, 106, 113, 0.12);
+}
+
+/* Calm scholar's-parchment editorial prose styling (max weight 500) */
 .cf-prose {
-  color: #1e293b;
-  font-size: 0.9375rem;
-  line-height: 1.85;
+  color: var(--cf-ink);
+  font-size: 16px;
+  line-height: 1.65;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .cf-prose h1,
 .cf-prose h2,
 .cf-prose h3 {
-  color: #0f172a;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  margin-top: 1.4em;
+  color: var(--cf-ink);
+  font-weight: 500;
+  letter-spacing: 0;
+  margin-top: 1.5em;
   margin-bottom: 0.6em;
 }
 
 .cf-prose h1 {
-  font-size: 1.375rem;
+  font-size: 22px;
+  line-height: 1.35;
 }
 
 .cf-prose h2 {
-  font-size: 1.125rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid #e2e8f0;
+  font-size: 18px;
+  line-height: 1.4;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--cf-warm-mist);
 }
 
 .cf-prose h3 {
-  font-size: 1rem;
+  font-size: 16px;
+  line-height: 1.45;
 }
 
 .cf-prose p {
-  margin-top: 0.75em;
-  margin-bottom: 0.75em;
+  margin-top: 0.8em;
+  margin-bottom: 0.8em;
 }
 
 .cf-prose ul,
@@ -109,22 +145,29 @@
 
 .cf-prose blockquote {
   margin: 1em 0;
-  padding: 0.5rem 1rem;
-  border-left: 3px solid #4f46e5;
-  background-color: #f8fafc;
-  color: #475569;
-  border-radius: 0 0.5rem 0.5rem 0;
+  padding: 0.6rem 1rem;
+  border-left: 2px solid var(--cf-warm-mist);
+  background-color: var(--cf-rail);
+  color: var(--cf-graphite);
+  border-radius: 0 8px 8px 0;
 }
 
 .cf-prose code {
-  font-size: 0.85em;
-  padding: 0.12rem 0.35rem;
-  border-radius: 0.375rem;
-  background-color: #f1f5f9;
-  color: #3730a3;
+  font-size: 0.875em;
+  padding: 0.12rem 0.4rem;
+  border-radius: 6px;
+  background-color: var(--cf-rail);
+  color: var(--cf-ink);
+  border: 1px solid #e5e3de;
 }
 
 .cf-prose strong {
-  color: #0f172a;
-  font-weight: 600;
+  color: var(--cf-ink);
+  font-weight: 500;
+}
+
+.cf-prose hr {
+  border: 0;
+  border-top: 1px solid var(--cf-warm-mist);
+  margin: 1.5em 0;
 }

@@ -97,7 +97,7 @@ export function TrialPreviewModal({
           </Button>
           {canActivate ? (
             <Button
-              variant="success"
+              variant="primary"
               icon={<CheckCircle2 className="h-4 w-4" />}
               loading={activating}
               disabled={running}
@@ -117,39 +117,30 @@ export function TrialPreviewModal({
             </NoticeBanner>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
-            <Badge variant="indigo">{getNumberedCategoryLabel(template.category)}</Badge>
-            <Badge
-              variant={
-                template.status === 'active'
-                  ? 'emerald'
-                  : template.status === 'draft_pending'
-                    ? 'amber'
-                    : 'slate'
-              }
-              dot
-            >
+          <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea] px-4 py-3 text-[12px]">
+            <Badge variant="slate">{getNumberedCategoryLabel(template.category)}</Badge>
+            <Badge variant={template.status === 'active' ? 'teal' : 'slate'}>
               当前状态：{TEMPLATE_STATUS_LABELS[template.status]}
             </Badge>
-            <span className="text-slate-600">
-              论点位：<strong className="text-slate-900">{template.argument_slots.length}</strong> 段
+            <span className="text-[#72706b]">
+              论点位：<span className="font-medium text-[#27251e]">{template.argument_slots.length}</span> 段
             </span>
-            <span className="text-slate-400">·</span>
-            <span className="text-slate-600">
-              开头钩子：<strong className="text-slate-900">{template.opening_hook.hook_type}</strong>
+            <span className="text-[#92918b]">·</span>
+            <span className="text-[#72706b]">
+              开头钩子：<span className="font-medium text-[#27251e]">{template.opening_hook.hook_type}</span>
             </span>
           </div>
 
           {/* 话题选择与触发试写 */}
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-end">
+          <div className="flex flex-col gap-3 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-4 sm:flex-row sm:items-end">
             <div className="flex-1">
-              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+              <label className="mb-1.5 block text-[12px] font-medium text-[#27251e]">
                 选择 1 条历史 / 今日话题进行试写
               </label>
               <select
                 value={selectedTopicId}
                 onChange={(e) => setSelectedTopicId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-3 py-2 text-[14px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
               >
                 {topics.length === 0 ? (
                   <option value="">暂无可选话题</option>
@@ -176,59 +167,57 @@ export function TrialPreviewModal({
           {/* 试写输出预览区 */}
           {preview ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-emerald-900">
-                  <Sparkles className="h-4 w-4 text-emerald-600" />
+              <div className="rounded-[12px] border border-[#d1d1cd] bg-[#f4f1ea] p-4">
+                <div className="mb-1 flex items-center gap-2 text-[12px] font-medium text-[#27251e]">
+                  <Sparkles className="h-4 w-4 text-[#72706b]" />
                   模板对齐与风格自检说明
                 </div>
-                <p className="text-xs leading-relaxed text-emerald-900/90">
+                <p className="text-[12px] leading-[1.55] text-[#72706b]">
                   {preview.alignment_note}
                 </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="space-y-4 rounded-[16px] border border-[#e5e3de] bg-[#fdfbfa] p-5 shadow-subtle">
                 <div>
-                  <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                    试写备选标题
-                  </span>
-                  <h4 className="mt-1 text-base font-semibold text-slate-900">
+                  <span className="text-[11px] text-[#92918b]">试写备选标题</span>
+                  <h4 className="mt-1 text-[16px] font-medium text-[#27251e]">
                     {preview.preview_title}
                   </h4>
                 </div>
 
-                <div className="border-t border-slate-100 pt-4">
-                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <ListChecks className="h-4 w-4 text-indigo-600" />
+                <div className="border-t border-[#e5e3de] pt-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+                    <ListChecks className="h-4 w-4 text-[#72706b]" />
                     结构大纲预览
                   </div>
-                  <ol className="space-y-1.5 text-sm text-slate-700">
+                  <ol className="space-y-1.5 text-[14px] text-[#27251e]">
                     {preview.preview_outline.map((item, idx) => (
                       <li key={idx} className="flex items-start gap-2">
-                        <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700">
+                        <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#f2efe9] text-[11px] font-medium text-[#72706b]">
                           {idx + 1}
                         </span>
-                        <span className="leading-relaxed">{item}</span>
+                        <span className="leading-[1.5]">{item}</span>
                       </li>
                     ))}
                   </ol>
                 </div>
 
-                <div className="border-t border-slate-100 pt-4">
-                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <FileText className="h-4 w-4 text-indigo-600" />
+                <div className="border-t border-[#e5e3de] pt-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
+                    <FileText className="h-4 w-4 text-[#72706b]" />
                     开头钩子试写片段
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                  <div className="whitespace-pre-wrap rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-4 text-[14px] leading-[1.6] text-[#27251e]">
                     {preview.preview_opening}
                   </div>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 px-6 py-10 text-center">
-              <FlaskConical className="mb-2.5 h-8 w-8 text-slate-400" />
-              <p className="text-sm font-medium text-slate-700">尚未运行试写预览</p>
-              <p className="mt-1 max-w-md text-xs text-slate-500">
+            <div className="flex flex-col items-center justify-center rounded-[16px] border border-dashed border-[#d1d1cd] bg-[#fdfbfa] px-6 py-10 text-center">
+              <FlaskConical className="mb-2.5 h-7 w-7 text-[#92918b]" />
+              <p className="text-[14px] font-medium text-[#27251e]">尚未运行试写预览</p>
+              <p className="mt-1 max-w-md text-[12px] text-[#72706b]">
                 选择上方任意一条话题后点击「生成试写预览」，系统会按本模板的结构骨架和本 IP
                 风格约束输出标题、大纲与开头样段，帮助你把控成稿质量。
               </p>
