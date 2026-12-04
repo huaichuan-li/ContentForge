@@ -80,3 +80,7 @@ desktop.ini
 *.log
 tmp/
 temp/
+
+# ---- Vercel 本地关联与构建产物 ----
+.vercel/
+.vercel/**

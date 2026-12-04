@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -27,12 +29,22 @@ def _ensure_sqlite_parent_dir(database_url: str) -> None:
 _ensure_sqlite_parent_dir(settings.DATABASE_URL)
 
 _is_sqlite = settings.DATABASE_URL.startswith("sqlite")
-_connect_args: dict[str, Any] = {"check_same_thread": False} if _is_sqlite else {}
+_engine_kwargs: dict[str, Any] = {"future": True}
+if _is_sqlite:
+    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    _engine_kwargs.update(
+        {
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+            "pool_size": 5,
+            "max_overflow": 10,
+        }
+    )
 
 engine = create_engine(
     settings.DATABASE_URL,
-    connect_args=_connect_args,
-    future=True,
+    **_engine_kwargs,
 )
 
 if _is_sqlite:
@@ -46,14 +58,8 @@ if _is_sqlite:
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-
-def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency yielding a transactional SQLAlchemy Session."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+_init_lock = threading.Lock()
+_initialized = False
 
 
 def init_db() -> None:
@@ -61,3 +67,36 @@ def init_db() -> None:
     import app.core.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+
+
+def ensure_initialized() -> None:
+    """Idempotently initialize schema and initial seed data once per process."""
+    global _initialized
+    if _initialized:
+        return
+    with _init_lock:
+        if _initialized:
+            return
+        init_db()
+        if settings.AUTO_SEED:
+            from app.core.seed import seed_database
+
+            db = SessionLocal()
+            try:
+                seed_database(db)
+            except IntegrityError:
+                db.rollback()
+            finally:
+                db.close()
+        _initialized = True
+
+
+def get_db() -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a transactional SQLAlchemy Session."""
+    if not _initialized:
+        ensure_initialized()
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

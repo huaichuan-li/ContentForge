@@ -10,9 +10,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
-from app.core.database import SessionLocal, init_db
+from app.core.database import ensure_initialized
 from app.core.responses import ok
-from app.core.seed import seed_database
 from app.modules.articles.router import router as articles_router
 from app.modules.sources.router import router as sources_router
 from app.modules.studio.router import router as studio_router
@@ -22,14 +21,8 @@ from app.modules.topics.router import router as topics_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema and idempotently seed demo data on startup."""
-    init_db()
-    if settings.AUTO_SEED:
-        db = SessionLocal()
-        try:
-            seed_database(db)
-        finally:
-            db.close()
+    """Initialize database schema and idempotently seed demo data on startup."""
+    ensure_initialized()
     yield
 
 
@@ -56,6 +49,7 @@ def health_check() -> dict[str, Any]:
         {
             "status": "ok",
             "llm_mode": settings.LLM_MODE,
+            "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",
             "modules": ["sources", "topics", "templates", "studio", "articles"],
         }
     )

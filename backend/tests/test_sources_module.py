@@ -13,10 +13,12 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import Settings, _normalize_database_url
 from app.core.database import Base
 from app.core.models import Material, Source, TopicBriefing, TopicMaterialLink, today_str
 from app.core.seed import seed_database
 from app.main import app
+from app.modules.sources import router as sources_router_mod
 from app.modules.sources import service, state_store, web_extractor
 from app.modules.sources.router import router as sources_router
 from app.modules.sources.scheduler import (
@@ -769,6 +771,7 @@ def test_scheduler_persistence_and_router_order(db_session: Session) -> None:
         "/test-feed",
         "/fetch-all",
         "/fetch-due",
+        "/cron/fetch-due",
         "/scheduler/status",
         "/scheduler/toggle",
         "/materials",
@@ -786,7 +789,63 @@ def test_scheduler_persistence_and_router_order(db_session: Session) -> None:
         "/api/v1/sources/health-summary",
         "/api/v1/sources/opml/import",
         "/api/v1/sources/opml/export",
+        "/api/v1/sources/cron/fetch-due",
         "/api/v1/sources/materials/{material_id}",
         "/api/v1/sources/materials/{material_id}/enrich-content",
     ):
         assert full_path in openapi_paths
+
+
+def test_vercel_cloud_defaults_postgres_normalization_and_cron_auth(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Database URL normalization for Postgres/Neon
+    assert (
+        _normalize_database_url("postgres://user:pass@ep-demo.neon.tech/neondb?sslmode=require")
+        == "postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert (
+        _normalize_database_url("postgresql://user:pass@ep-demo.neon.tech/neondb")
+        == "postgresql+psycopg://user:pass@ep-demo.neon.tech/neondb"
+    )
+    assert _normalize_database_url("sqlite:///./data/contentforge.db") == (
+        "sqlite:///./data/contentforge.db"
+    )
+
+    # 2. Vercel env defaults: /tmp sqlite, /tmp state path, strict Fake-IP default false
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL_POOLED", raising=False)
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+    monkeypatch.delenv("SOURCES_STATE_FILE", raising=False)
+    monkeypatch.delenv("SOURCES_ALLOW_PROXY_FAKE_IP", raising=False)
+
+    cloud_settings = Settings(_env_file=None)
+    assert cloud_settings.DATABASE_URL == "sqlite:////tmp/contentforge.db"
+    assert state_store.get_state_file_path() == Path("/tmp/contentforge_sources_state.json")
+    assert web_extractor._allow_proxy_fake_ip() is False
+
+    # 3. _use_db_store activates on Postgres URL when SOURCES_STATE_FILE is unset
+    monkeypatch.setattr(state_store.settings, "DATABASE_URL", "postgresql+psycopg://u:p@host/db")
+    assert state_store._use_db_store() is True
+
+    # 4. CRON_SECRET auth enforcement on cron_fetch_due_sources
+    monkeypatch.setattr(sources_router_mod.settings, "CRON_SECRET", "")
+    with pytest.raises(HTTPException) as missing_secret_exc:
+        _run_coro(sources_router_mod.cron_fetch_due_sources(db_session, authorization="Bearer abc"))
+    assert missing_secret_exc.value.status_code == 401
+
+    monkeypatch.setattr(sources_router_mod.settings, "CRON_SECRET", "super-secret-token")
+    with pytest.raises(HTTPException) as bad_token_exc:
+        _run_coro(sources_router_mod.cron_fetch_due_sources(db_session, authorization="Bearer wrong"))
+    assert bad_token_exc.value.status_code == 401
+
+    ok_cron = _run_coro(
+        sources_router_mod.cron_fetch_due_sources(
+            db_session,
+            authorization="Bearer super-secret-token",
+        )
+    )
+    assert ok_cron["code"] == 0
+    assert "due_count" in ok_cron["data"]

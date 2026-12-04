@@ -11,16 +11,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.core.config import settings
+from app.core.database import SessionLocal, ensure_initialized
+from app.core.models import RuntimeKV
+
 logger = logging.getLogger(__name__)
 
 MAX_FETCH_HISTORY = 30
 _DEFAULT_STATE_PATH = Path(__file__).resolve().parents[3] / "data" / "sources_state.json"
+_VERCEL_TMP_STATE_PATH = Path("/tmp/contentforge_sources_state.json")
+_RUNTIME_KV_KEY = "sources_state"
 
 _LOCK = threading.RLock()
 
 
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 def _utcnow_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return _utcnow().isoformat()
 
 
 def get_state_file_path() -> Path:
@@ -28,7 +38,16 @@ def get_state_file_path() -> Path:
     env_override = (os.getenv("SOURCES_STATE_FILE") or "").strip()
     if env_override:
         return Path(env_override)
+    if (os.getenv("VERCEL") or "").strip():
+        return _VERCEL_TMP_STATE_PATH
     return _DEFAULT_STATE_PATH
+
+
+def _use_db_store() -> bool:
+    """Use Postgres RuntimeKV when running against non-SQLite DB without explicit file override."""
+    if (os.getenv("SOURCES_STATE_FILE") or "").strip():
+        return False
+    return not settings.DATABASE_URL.startswith("sqlite")
 
 
 def _default_state() -> dict[str, Any]:
@@ -81,8 +100,23 @@ def _normalize_state(raw: Any) -> dict[str, Any]:
 
 def load_state() -> dict[str, Any]:
     """Load Module 1 runtime state safely, recovering gracefully if missing or corrupt."""
-    path = get_state_file_path()
     with _LOCK:
+        if _use_db_store():
+            try:
+                ensure_initialized()
+                db = SessionLocal()
+                try:
+                    row = db.get(RuntimeKV, _RUNTIME_KV_KEY)
+                    if row is None:
+                        return _default_state()
+                    return _normalize_state(row.value)
+                finally:
+                    db.close()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to load sources state from DB: %s; using defaults", exc)
+                return _default_state()
+
+        path = get_state_file_path()
         if not path.exists():
             return _default_state()
         try:
@@ -95,10 +129,30 @@ def load_state() -> dict[str, Any]:
 
 
 def save_state(state: dict[str, Any]) -> None:
-    """Atomically write Module 1 runtime state via sibling temp file + os.replace."""
-    path = get_state_file_path()
+    """Atomically write Module 1 runtime state via DB RuntimeKV or sibling temp file."""
     normalized = _normalize_state(state)
     with _LOCK:
+        if _use_db_store():
+            try:
+                ensure_initialized()
+                db = SessionLocal()
+                try:
+                    now = _utcnow()
+                    row = db.get(RuntimeKV, _RUNTIME_KV_KEY)
+                    if row is None:
+                        db.add(RuntimeKV(key=_RUNTIME_KV_KEY, value=normalized, updated_at=now))
+                    else:
+                        row.value = normalized
+                        row.updated_at = now
+                    db.commit()
+                    return
+                finally:
+                    db.close()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to persist sources state to DB: %s", exc)
+                return
+
+        path = get_state_file_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path: str | None = None
         try:

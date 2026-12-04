@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.responses import ok
 from app.modules.sources import service
@@ -92,6 +94,19 @@ async def fetch_all_sources(db: DbSession) -> dict[str, Any]:
 async def fetch_due_sources(db: DbSession) -> dict[str, Any]:
     """Fetch only active RSS sources that are currently due based on interval."""
     sources_scheduler.ensure_started_if_enabled()
+    return ok(await service.fetch_due_sources(db))
+
+
+@router.post("/cron/fetch-due")
+async def cron_fetch_due_sources(
+    db: DbSession,
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    """CRON_SECRET-protected endpoint for external or scheduled cloud RSS fetches."""
+    secret = (settings.CRON_SECRET or "").strip()
+    expected = f"Bearer {secret}"
+    if not secret or not authorization or not hmac.compare_digest(authorization, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
     return ok(await service.fetch_due_sources(db))
 
 

@@ -3,14 +3,34 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ROOT_DIR = Path(__file__).resolve().parents[3]
+
+
+def _normalize_database_url(raw_url: str) -> str:
+    cleaned = (raw_url or "").strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
+def _resolve_default_database_url() -> str:
+    for env_key in ("DATABASE_URL", "DATABASE_URL_POOLED", "POSTGRES_URL"):
+        candidate = (os.getenv(env_key) or "").strip()
+        if candidate:
+            return _normalize_database_url(candidate)
+    if (os.getenv("VERCEL") or "").strip():
+        return "sqlite:////tmp/contentforge.db"
+    return "sqlite:///./data/contentforge.db"
 
 
 class Settings(BaseSettings):
@@ -24,12 +44,13 @@ class Settings(BaseSettings):
     )
 
     APP_NAME: str = "ContentForge API"
-    DATABASE_URL: str = "sqlite:///./data/contentforge.db"
+    DATABASE_URL: str = Field(default_factory=_resolve_default_database_url)
     LLM_MODE: str = "mock"  # "mock" | "openai"
     LLM_API_KEY: str = ""
     LLM_BASE_URL: str = "https://api.openai.com/v1"
     LLM_MODEL: str = "gpt-4o-mini"
     AUTO_SEED: bool = True
+    CRON_SECRET: str = ""
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
@@ -46,6 +67,14 @@ class Settings(BaseSettings):
         "开源",
     ]
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _validate_database_url(cls, value: Any) -> str:
+        raw = str(value).strip() if value is not None else ""
+        if not raw:
+            return _resolve_default_database_url()
+        return _normalize_database_url(raw)
+
     @field_validator("CORS_ORIGINS", "DEFAULT_IP_KEYWORDS", mode="before")
     @classmethod
     def _parse_str_list(cls, value: Any) -> list[str]:
@@ -61,6 +90,16 @@ class Settings(BaseSettings):
                     return [str(item).strip() for item in parsed if str(item).strip()]
             return [part.strip() for part in raw.split(",") if part.strip()]
         return value
+
+    def model_post_init(self, context: Any, /) -> None:
+        origins = list(self.CORS_ORIGINS)
+        for env_key in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = (os.getenv(env_key) or "").strip().removeprefix("https://").removeprefix("http://")
+            if host:
+                origin = f"https://{host}"
+                if origin not in origins:
+                    origins.append(origin)
+        self.CORS_ORIGINS = origins
 
 
 settings = Settings()

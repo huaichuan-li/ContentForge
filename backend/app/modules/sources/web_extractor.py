@@ -77,7 +77,8 @@ _META_CHARSET_RE = re.compile(
 
 
 def _allow_proxy_fake_ip() -> bool:
-    return os.getenv("SOURCES_ALLOW_PROXY_FAKE_IP", "true").strip().lower() in {
+    default_val = "false" if (os.getenv("VERCEL") or "").strip() else "true"
+    return os.getenv("SOURCES_ALLOW_PROXY_FAKE_IP", default_val).strip().lower() in {
         "1",
         "true",
         "yes",
