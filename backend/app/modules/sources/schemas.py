@@ -107,6 +107,7 @@ class SourceRead(BaseModel):
     material_count: int = 0
     next_fetch_at: datetime | None = None
     is_due: bool = False
+    health: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -157,6 +158,39 @@ class ManualMaterialCreate(BaseModel):
         return self
 
 
+class MaterialUpdate(BaseModel):
+    """In-place edit payload for an existing material in the raw pool."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    url: str | None = Field(default=None, max_length=1000)
+    summary: str | None = None
+    content: str | None = None
+    source_name: str | None = Field(default=None, max_length=200)
+    tags: list[str] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("素材标题不能为空")
+        return cleaned
+
+    @field_validator("url", "summary", "content", "source_name")
+    @classmethod
+    def strip_optional_text(cls, v: str | None) -> str | None:
+        return v.strip() if v is not None else None
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        return [tag.strip() for tag in v if tag and tag.strip()]
+
+
 class TestFeedRequest(BaseModel):
     """Request body for live RSS/Atom connectivity and preview test."""
 
@@ -192,6 +226,31 @@ class SchedulerToggleRequest(BaseModel):
     tick_seconds: int | None = Field(default=None, ge=60, le=3600)
 
 
+class OpmlImportRequest(BaseModel):
+    """Batch import RSS subscriptions from OPML 1.0/2.0 XML."""
+
+    opml_xml: str = Field(..., min_length=1)
+    default_ip_topic: str = Field(
+        default_factory=lambda: settings.DEFAULT_IP_NAME,
+        max_length=200,
+    )
+    default_weight: int = Field(default=6, ge=1, le=10)
+    default_interval_minutes: int = Field(default=360, ge=15, le=10080)
+
+    @field_validator("opml_xml")
+    @classmethod
+    def validate_opml_xml(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("OPML 内容不能为空")
+        return cleaned
+
+    @field_validator("default_ip_topic")
+    @classmethod
+    def clean_ip_topic(cls, v: str) -> str:
+        return v.strip() or settings.DEFAULT_IP_NAME
+
+
 class FetchSourceResult(BaseModel):
     source_id: int
     fetched_count: int
@@ -200,6 +259,8 @@ class FetchSourceResult(BaseModel):
     url_dedup_count: int = 0
     title_dedup_count: int = 0
     fetch_mode: str = "live"
+    not_modified: bool = False
+    duration_ms: int = 0
     error_message: str | None = None
     dedup_details: list[dict[str, Any]] = Field(default_factory=list)
     materials: list[dict[str, Any]]
@@ -207,12 +268,15 @@ class FetchSourceResult(BaseModel):
 
 class FetchAllResult(BaseModel):
     sources_processed: int
+    failed_sources_count: int = 0
     fetched_count: int
     inserted_count: int
     deduplicated_count: int
     url_dedup_count: int = 0
     title_dedup_count: int = 0
     fetch_mode: str = "live"
+    not_modified: bool = False
+    duration_ms: int = 0
     error_message: str | None = None
     dedup_details: list[dict[str, Any]] = Field(default_factory=list)
     materials: list[dict[str, Any]]

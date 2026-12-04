@@ -1,4 +1,4 @@
-"""Lightweight in-process periodic RSS fetch scheduler for Module 1 (Sources)."""
+"""Lightweight persistent periodic RSS fetch scheduler for Module 1 (Sources)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.models import Source
+from app.modules.sources import state_store
 
 logger = logging.getLogger(__name__)
 
@@ -61,15 +62,38 @@ def count_due_sources(db: Session, now: datetime | None = None) -> int:
 
 
 class SourcesScheduler:
-    """In-process asyncio periodic scheduler executing due RSS source fetches."""
+    """Persistent in-process asyncio periodic scheduler executing due RSS source fetches."""
 
     def __init__(self, tick_seconds: int = DEFAULT_TICK_SECONDS) -> None:
         self._enabled: bool = False
         self._tick_seconds: int = max(MIN_TICK_SECONDS, min(MAX_TICK_SECONDS, tick_seconds))
-        self._last_run_at: datetime | None = None
+        self._last_run_at: str | None = None
         self._last_run_summary: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
         self._fetch_due_callback: Callable[[Session], Awaitable[dict[str, Any]]] | None = None
+        self.reload_from_store()
+
+    def reload_from_store(self) -> None:
+        """Hydrate persisted scheduler state from disk."""
+        saved = state_store.load_scheduler_state()
+        self._enabled = bool(saved.get("enabled", False))
+        try:
+            tick = int(saved.get("tick_seconds", DEFAULT_TICK_SECONDS))
+        except (TypeError, ValueError):
+            tick = DEFAULT_TICK_SECONDS
+        self._tick_seconds = max(MIN_TICK_SECONDS, min(MAX_TICK_SECONDS, tick))
+        raw_last_run = saved.get("last_run_at")
+        self._last_run_at = str(raw_last_run) if raw_last_run else None
+        raw_summary = saved.get("last_run_summary")
+        self._last_run_summary = dict(raw_summary) if isinstance(raw_summary, dict) else None
+
+    def _persist(self) -> None:
+        state_store.save_scheduler_state(
+            enabled=self._enabled,
+            tick_seconds=self._tick_seconds,
+            last_run_at=self._last_run_at,
+            last_run_summary=self._last_run_summary,
+        )
 
     @property
     def enabled(self) -> bool:
@@ -88,15 +112,18 @@ class SourcesScheduler:
 
     def record_run(self, result: dict[str, Any]) -> None:
         """Persist compact summary metadata from the latest scheduled/due fetch."""
-        self._last_run_at = _utcnow()
+        self._last_run_at = _utcnow().isoformat()
         self._last_run_summary = {
             "due_count": int(result.get("due_count", 0)),
             "sources_processed": int(result.get("sources_processed", 0)),
             "fetched_count": int(result.get("fetched_count", 0)),
             "inserted_count": int(result.get("inserted_count", 0)),
             "deduplicated_count": int(result.get("deduplicated_count", 0)),
-            "fetch_mode": str(result.get("fetch_mode", "fallback")),
+            "failed_sources_count": int(result.get("failed_sources_count", 0)),
+            "duration_ms": int(result.get("duration_ms", 0)),
+            "fetch_mode": str(result.get("fetch_mode", "live")),
         }
+        self._persist()
 
     def get_status(self, db: Session | None = None) -> dict[str, Any]:
         """Return current scheduler state and count of due active RSS sources."""
@@ -105,7 +132,7 @@ class SourcesScheduler:
             "enabled": self._enabled,
             "tick_seconds": self._tick_seconds,
             "due_sources_count": due_count,
-            "last_run_at": self._last_run_at.isoformat() if self._last_run_at else None,
+            "last_run_at": self._last_run_at,
             "last_run_summary": dict(self._last_run_summary) if self._last_run_summary else None,
         }
 
@@ -121,7 +148,6 @@ class SourcesScheduler:
             if due_count == 0:
                 return None
             result = await self._fetch_due_callback(session)
-            self.record_run(result)
             return result
         except Exception as exc:  # noqa: BLE001
             logger.warning("Scheduled RSS fetch tick failed: %s", exc)
@@ -152,19 +178,28 @@ class SourcesScheduler:
         if self._task is None or self._task.done():
             self._task = loop.create_task(self._loop(), name="contentforge-sources-scheduler")
 
+    def ensure_started_if_enabled(self) -> None:
+        """Resume the background loop after restart if enabled=True was persisted."""
+        if self._enabled:
+            self._start_task_if_loop_running()
+
     def set_enabled(
         self,
         enabled: bool,
         tick_seconds: int | None = None,
         db: Session | None = None,
+        *,
+        persist: bool = True,
     ) -> dict[str, Any]:
         """Enable or disable periodic fetching and optionally update tick interval."""
         if tick_seconds is not None:
             self._tick_seconds = max(MIN_TICK_SECONDS, min(MAX_TICK_SECONDS, int(tick_seconds)))
 
         self._enabled = bool(enabled)
+        if persist:
+            self._persist()
+
         if self._enabled:
-            # Restart loop if tick interval changed or not currently running
             self._stop_task()
             self._start_task_if_loop_running()
         else:

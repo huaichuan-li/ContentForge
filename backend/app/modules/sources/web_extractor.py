@@ -1,10 +1,11 @@
-"""SSRF-safe webpage content extractor and RSS/Atom feed tester (Python stdlib only)."""
+"""SSRF-safe webpage content extractor and resilient RSS/Atom feed tester (stdlib + httpx)."""
 
 from __future__ import annotations
 
 import html
 import ipaddress
 import logging
+import os
 import re
 import socket
 import xml.etree.ElementTree as ET
@@ -23,6 +24,13 @@ logger = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
 MAX_REDIRECTS = 3
 MAX_CONTENT_CHARS = 12000
+
+FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
+
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+)
 
 BLOCKED_HOSTNAMES = frozenset(
     {
@@ -54,6 +62,27 @@ TAG_CANDIDATE_KEYWORDS = [
     "产品",
     "实战",
 ]
+
+_XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_UNESCAPED_AMP_RE = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)")
+_HEADER_CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([a-zA-Z0-9._-]+)", re.IGNORECASE)
+_XML_ENCODING_RE = re.compile(
+    rb'<\?xml[^>]+encoding\s*=\s*["\']([a-zA-Z0-9._-]+)["\']',
+    re.IGNORECASE,
+)
+_META_CHARSET_RE = re.compile(
+    rb'<meta[^>]+charset\s*=\s*["\']?\s*([a-zA-Z0-9._-]+)',
+    re.IGNORECASE,
+)
+
+
+def _allow_proxy_fake_ip() -> bool:
+    return os.getenv("SOURCES_ALLOW_PROXY_FAKE_IP", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -106,6 +135,8 @@ def validate_outbound_url(url: str, *, resolve_dns: bool = False) -> tuple[bool,
     ):
         return False, f"出于安全限制（SSRF 防护），禁止访问本地或内网域名：{hostname}"
 
+    # Literal IPs (including 198.18.0.0/15, CGNAT, loopback, private, IPv4-mapped IPv6) are
+    # ALWAYS checked against _is_forbidden_ip regardless of SOURCES_ALLOW_PROXY_FAKE_IP.
     ip_literal = _parse_ip_literal(hostname)
     if ip_literal is not None:
         if _is_forbidden_ip(ip_literal):
@@ -120,10 +151,19 @@ def validate_outbound_url(url: str, *, resolve_dns: bool = False) -> tuple[bool,
             # Let outbound HTTP client report network/DNS failure cleanly
             return True, ""
 
+        allow_fake_ip = _allow_proxy_fake_ip()
         for info in addr_infos:
             ip_str = info[4][0]
             resolved_ip = _parse_ip_literal(ip_str)
             if resolved_ip is None:
+                continue
+            # Allow Clash/TUN Fake-IP (198.18.0.0/15) ONLY for DNS-resolved public domains
+            # when explicitly enabled via SOURCES_ALLOW_PROXY_FAKE_IP (default true).
+            if (
+                allow_fake_ip
+                and isinstance(resolved_ip, ipaddress.IPv4Address)
+                and resolved_ip in FAKE_IP_NETWORK
+            ):
                 continue
             if _is_forbidden_ip(resolved_ip):
                 return (
@@ -132,6 +172,60 @@ def validate_outbound_url(url: str, *, resolve_dns: bool = False) -> tuple[bool,
                 )
 
     return True, ""
+
+
+def _normalize_charset(charset: str) -> str:
+    cleaned = (charset or "").strip().lower()
+    if cleaned in ("gb2312", "gbk", "cp936", "x-gbk"):
+        return "gb18030"
+    if cleaned in ("utf8", "utf-8-sig"):
+        return "utf-8"
+    return cleaned
+
+
+def decode_response_bytes(raw_bytes: bytes, content_type: str = "") -> str:
+    """Decode HTTP response bytes using header charset, XML/HTML meta, UTF-8, then GB18030."""
+    if not raw_bytes:
+        return ""
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        return raw_bytes.decode("utf-8-sig", errors="replace")
+
+    candidates: list[str] = []
+
+    header_match = _HEADER_CHARSET_RE.search(content_type or "")
+    if header_match:
+        candidates.append(_normalize_charset(header_match.group(1)))
+
+    head_xml = raw_bytes[:512]
+    xml_match = _XML_ENCODING_RE.search(head_xml)
+    if xml_match:
+        candidates.append(_normalize_charset(xml_match.group(1).decode("ascii", errors="ignore")))
+
+    head_html = raw_bytes[:4096]
+    meta_match = _META_CHARSET_RE.search(head_html)
+    if meta_match:
+        candidates.append(_normalize_charset(meta_match.group(1).decode("ascii", errors="ignore")))
+
+    candidates.extend(["utf-8", "gb18030"])
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for enc in candidates:
+        if enc and enc not in seen:
+            seen.add(enc)
+            ordered.append(enc)
+
+    for enc in ordered:
+        try:
+            return raw_bytes.decode(enc, errors="strict")
+        except (LookupError, UnicodeDecodeError):
+            continue
+
+    fallback_enc = ordered[0] if ordered else "utf-8"
+    try:
+        return raw_bytes.decode(fallback_enc, errors="replace")
+    except LookupError:
+        return raw_bytes.decode("utf-8", errors="replace")
 
 
 def strip_html_tags(raw: str) -> str:
@@ -181,9 +275,26 @@ def _child_text(element: ET.Element, names: tuple[str, ...]) -> str:
     return ""
 
 
+def parse_xml_resilient(xml_text: str) -> ET.Element:
+    """Parse XML resiliently: strip BOM, leading noise, illegal control chars & stray '&'."""
+    cleaned = (xml_text or "").lstrip("\ufeff")
+    first_lt = cleaned.find("<")
+    if first_lt > 0:
+        cleaned = cleaned[first_lt:]
+    sanitized = _XML_ILLEGAL_CTRL_RE.sub("", cleaned).strip()
+    if not sanitized:
+        raise ET.ParseError("Empty XML content")
+
+    try:
+        return ET.fromstring(sanitized)
+    except ET.ParseError:
+        repaired = _UNESCAPED_AMP_RE.sub("&amp;", sanitized)
+        return ET.fromstring(repaired)
+
+
 def parse_feed_document(xml_text: str) -> dict[str, Any]:
     """Parse RSS 2.0 or Atom XML document and return metadata + entries."""
-    root = ET.fromstring(xml_text)
+    root = parse_xml_resilient(xml_text)
     root_name = _local_name(root.tag)
     items: list[dict[str, Any]] = []
     feed_title = ""
@@ -273,27 +384,56 @@ def parse_feed_document(xml_text: str) -> dict[str, Any]:
     }
 
 
-async def _safe_http_get(url: str, *, accept: str) -> tuple[str, str, str]:
-    """Perform SSRF-guarded HTTP GET with bounded redirects and size cap.
+async def _safe_http_get(
+    url: str,
+    *,
+    accept: str,
+    etag: str | None = None,
+    last_modified: str | None = None,
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Perform SSRF-guarded HTTP GET with proxy support, ETag/304, bounded redirects & streaming.
 
-    Returns `(final_url, content_type, body_text)`.
+    Returns `(final_url, content_type, body_text, response_meta)`.
     """
     current_url = url.strip()
-    timeout = httpx.Timeout(connect=2.5, read=5.0, write=3.0, pool=3.0)
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (compatible; ContentForgeBot/1.0; +https://contentforge.local)"
-        ),
+    timeout = httpx.Timeout(connect=5.0, read=12.0, write=5.0, pool=5.0)
+    base_headers = {
+        "User-Agent": BROWSER_USER_AGENT,
         "Accept": accept,
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        for _ in range(MAX_REDIRECTS + 1):
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=True,
+    ) as client:
+        for hop in range(MAX_REDIRECTS + 1):
             ok_url, reason = validate_outbound_url(current_url, resolve_dns=True)
             if not ok_url:
                 raise ValueError(reason)
 
+            headers = dict(base_headers)
+            if hop == 0:
+                if etag:
+                    headers["If-None-Match"] = etag
+                if last_modified:
+                    headers["If-Modified-Since"] = last_modified
+
             async with client.stream("GET", current_url, headers=headers) as response:
+                if response.status_code == 304:
+                    return (
+                        current_url,
+                        "",
+                        "",
+                        {
+                            "etag": response.headers.get("etag") or etag,
+                            "last_modified": response.headers.get("last-modified") or last_modified,
+                            "not_modified": True,
+                            "status_code": 304,
+                        },
+                    )
+
                 if response.is_redirect and "location" in response.headers:
                     next_url = urljoin(current_url, response.headers["location"].strip())
                     current_url = next_url
@@ -311,20 +451,21 @@ async def _safe_http_get(url: str, *, accept: str) -> tuple[str, str, str]:
                     if len(chunks) >= MAX_RESPONSE_BYTES:
                         break
 
-                raw_bytes = bytes(chunks)
-                encoding = response.encoding or "utf-8"
-                try:
-                    text = raw_bytes.decode(encoding, errors="replace")
-                except LookupError:
-                    text = raw_bytes.decode("utf-8", errors="replace")
                 content_type = response.headers.get("content-type", "")
-                return current_url, content_type, text
+                text = decode_response_bytes(bytes(chunks), content_type)
+                response_meta = {
+                    "etag": response.headers.get("etag"),
+                    "last_modified": response.headers.get("last-modified"),
+                    "not_modified": False,
+                    "status_code": int(response.status_code),
+                }
+                return current_url, content_type, text, response_meta
 
     raise ValueError("重定向次数过多，已中止请求")
 
 
 class _ReadableHTMLParser(HTMLParser):
-    """Stdlib HTMLParser extracting metadata and readable article/main paragraphs."""
+    """Stdlib HTMLParser extracting metadata, #js_content (WeChat), and article/main blocks."""
 
     _SKIP_TAGS = frozenset(
         {"script", "style", "noscript", "nav", "footer", "aside", "svg", "iframe", "form"}
@@ -334,7 +475,22 @@ class _ReadableHTMLParser(HTMLParser):
         {"p", "h1", "h2", "h3", "h4", "li", "blockquote", "pre", "section", "div"}
     )
     _VOID_TAGS = frozenset(
-        {"meta", "link", "br", "hr", "img", "input", "source", "area", "base", "col", "embed"}
+        {
+            "meta",
+            "link",
+            "br",
+            "hr",
+            "img",
+            "input",
+            "source",
+            "area",
+            "base",
+            "col",
+            "embed",
+            "wbr",
+            "track",
+            "param",
+        }
     )
 
     def __init__(self) -> None:
@@ -342,15 +498,20 @@ class _ReadableHTMLParser(HTMLParser):
         self.meta: dict[str, str] = {}
         self.title_chunks: list[str] = []
         self.h1_chunks: list[str] = []
+        self.wechat_title_chunks: list[str] = []
+        self.wechat_blocks: list[str] = []
         self.primary_blocks: list[str] = []
         self.body_blocks: list[str] = []
 
         self._skip_depth = 0
         self._primary_depth = 0
+        self._wechat_content_depth = 0
+        self._wechat_title_depth = 0
         self._in_title = False
         self._in_h1 = False
         self._current_block_chunks: list[str] = []
         self._current_block_in_primary = False
+        self._current_block_in_wechat = False
 
     def _flush_block(self) -> None:
         if not self._current_block_chunks:
@@ -359,6 +520,8 @@ class _ReadableHTMLParser(HTMLParser):
         self._current_block_chunks.clear()
         if len(text) < 4:
             return
+        if self._current_block_in_wechat:
+            self.wechat_blocks.append(text)
         if self._current_block_in_primary:
             self.primary_blocks.append(text)
         self.body_blocks.append(text)
@@ -387,6 +550,18 @@ class _ReadableHTMLParser(HTMLParser):
         if self._skip_depth > 0:
             return
 
+        elem_id = attr_map.get("id", "").lower()
+        if elem_id == "js_content":
+            self._flush_block()
+            self._wechat_content_depth = 1
+        elif self._wechat_content_depth > 0:
+            self._wechat_content_depth += 1
+
+        if elem_id == "activity-name":
+            self._wechat_title_depth = 1
+        elif self._wechat_title_depth > 0:
+            self._wechat_title_depth += 1
+
         if lower == "title":
             self._in_title = True
             return
@@ -401,9 +576,13 @@ class _ReadableHTMLParser(HTMLParser):
         if lower in self._BLOCK_TAGS:
             self._flush_block()
             self._current_block_in_primary = self._primary_depth > 0
+            self._current_block_in_wechat = self._wechat_content_depth > 0
 
     def handle_endtag(self, tag: str) -> None:
         lower = tag.lower()
+        if lower in self._VOID_TAGS:
+            return
+
         if lower in self._SKIP_TAGS:
             if self._skip_depth > 0:
                 self._skip_depth -= 1
@@ -426,20 +605,56 @@ class _ReadableHTMLParser(HTMLParser):
             self._flush_block()
             self._primary_depth -= 1
 
+        if self._wechat_content_depth > 0:
+            if self._wechat_content_depth == 1:
+                self._flush_block()
+            self._wechat_content_depth -= 1
+
+        if self._wechat_title_depth > 0:
+            self._wechat_title_depth -= 1
+
     def handle_data(self, data: str) -> None:
         if self._skip_depth > 0 or not data:
             return
         if self._in_title:
             self.title_chunks.append(data)
             return
+        if self._wechat_title_depth > 0:
+            self.wechat_title_chunks.append(data)
         if self._in_h1:
             self.h1_chunks.append(data)
         if not self._current_block_chunks:
             self._current_block_in_primary = self._primary_depth > 0
+            self._current_block_in_wechat = self._wechat_content_depth > 0
         self._current_block_chunks.append(data)
 
     def finalize(self) -> None:
         self._flush_block()
+
+
+def _extract_wechat_js_var(html_text: str, var_name: str) -> str:
+    """Extract inline JS string variables from WeChat mp.weixin.qq.com pages."""
+    patterns = (
+        rf"\bvar\s+{var_name}\s*=\s*(?:htmlDecode\()?\s*'((?:\\'|[^'])*)'",
+        rf'\bvar\s+{var_name}\s*=\s*(?:htmlDecode\()?\s*"((?:\\"|[^"])*)"',
+    )
+    for pat in patterns:
+        match = re.search(pat, html_text)
+        if match:
+            val = match.group(1)
+            val = (
+                val.replace(r"\x26amp;", "&")
+                .replace(r"\x26lt;", "<")
+                .replace(r"\x26gt;", ">")
+                .replace(r"\x26quot;", '"')
+                .replace(r"\x26#39;", "'")
+                .replace(r"\'", "'")
+                .replace(r"\"", '"')
+            )
+            cleaned = html.unescape(re.sub(r"\s+", " ", val)).strip()
+            if cleaned:
+                return cleaned
+    return ""
 
 
 def _dedupe_blocks(blocks: list[str]) -> list[str]:
@@ -479,16 +694,35 @@ def _suggest_tags(title: str, summary: str, content: str, meta_keywords: str) ->
 
 def parse_webpage_html(html_text: str, url: str) -> dict[str, Any]:
     """Parse HTML text into structured article metadata and readable paragraphs."""
+    raw_html = html_text or ""
     parser = _ReadableHTMLParser()
-    parser.feed(html_text or "")
+    parser.feed(raw_html)
     parser.close()
     parser.finalize()
 
     parsed_url = urlparse(url)
     domain = (parsed_url.netloc or "").lower().removeprefix("www.")
 
+    is_wechat = (
+        "mp.weixin.qq.com" in (url or "").lower()
+        or 'id="js_content"' in raw_html
+        or "id='js_content'" in raw_html
+    )
+
+    wechat_title = ""
+    wechat_nickname = ""
+    wechat_desc = ""
+    if is_wechat:
+        wechat_title = (
+            _extract_wechat_js_var(raw_html, "msg_title")
+            or re.sub(r"\s+", " ", "".join(parser.wechat_title_chunks)).strip()
+        )
+        wechat_nickname = _extract_wechat_js_var(raw_html, "nickname")
+        wechat_desc = _extract_wechat_js_var(raw_html, "msg_desc")
+
     raw_title = (
-        parser.meta.get("og:title")
+        (wechat_title if is_wechat else "")
+        or parser.meta.get("og:title")
         or parser.meta.get("twitter:title")
         or re.sub(r"\s+", " ", "".join(parser.title_chunks)).strip()
         or re.sub(r"\s+", " ", "".join(parser.h1_chunks)).strip()
@@ -496,17 +730,23 @@ def parse_webpage_html(html_text: str, url: str) -> dict[str, Any]:
     title = html.unescape(raw_title).strip()[:300]
 
     raw_desc = (
-        parser.meta.get("og:description")
+        (wechat_desc if is_wechat else "")
+        or parser.meta.get("og:description")
         or parser.meta.get("description")
         or parser.meta.get("twitter:description")
         or ""
     )
     meta_summary = html.unescape(re.sub(r"\s+", " ", raw_desc).strip())
 
+    wechat_blocks = _dedupe_blocks(parser.wechat_blocks)
     primary_blocks = _dedupe_blocks(parser.primary_blocks)
     body_blocks = _dedupe_blocks(parser.body_blocks)
-    primary_len = sum(len(b) for b in primary_blocks)
-    chosen_blocks = primary_blocks if primary_len >= 40 else (body_blocks or primary_blocks)
+
+    if is_wechat and wechat_blocks:
+        chosen_blocks = wechat_blocks
+    else:
+        primary_len = sum(len(b) for b in primary_blocks)
+        chosen_blocks = primary_blocks if primary_len >= 40 else (body_blocks or primary_blocks)
 
     content = "\n\n".join(chosen_blocks).strip()[:MAX_CONTENT_CHARS]
     if not content and meta_summary:
@@ -514,7 +754,9 @@ def parse_webpage_html(html_text: str, url: str) -> dict[str, Any]:
 
     summary = (meta_summary or content[:220]).strip()[:300]
     source_name = (
-        html.unescape(parser.meta.get("og:site_name", "")).strip()
+        (wechat_nickname if is_wechat else "")
+        or html.unescape(parser.meta.get("og:site_name", "")).strip()
+        or ("微信公众号" if is_wechat else "")
         or domain
         or "网页采集"
     )[:200]
@@ -561,7 +803,7 @@ async def extract_webpage(url: str) -> dict[str, Any]:
         }
 
     try:
-        final_url, content_type, body_text = await _safe_http_get(
+        final_url, content_type, body_text, _ = await _safe_http_get(
             cleaned_url,
             accept="text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.5",
         )
@@ -647,7 +889,7 @@ async def test_rss_feed(url: str) -> dict[str, Any]:
         }
 
     try:
-        _, _, xml_text = await _safe_http_get(
+        _, _, xml_text, _ = await _safe_http_get(
             cleaned_url,
             accept="application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.5",
         )

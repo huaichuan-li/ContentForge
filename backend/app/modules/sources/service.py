@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import logging
 import re
+import time
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
@@ -24,12 +28,20 @@ from app.core.models import (
     today_str,
 )
 from app.core.responses import SourceType
+from app.modules.sources import state_store
 from app.modules.sources.scheduler import compute_source_schedule, sources_scheduler
-from app.modules.sources.schemas import ManualMaterialCreate, SourceCreate, SourceUpdate
+from app.modules.sources.schemas import (
+    ManualMaterialCreate,
+    MaterialUpdate,
+    OpmlImportRequest,
+    SourceCreate,
+    SourceUpdate,
+)
 from app.modules.sources.web_extractor import (
     _safe_http_get,
     extract_webpage,
     parse_feed_document,
+    parse_xml_resilient,
     test_rss_feed,
     validate_outbound_url,
 )
@@ -39,6 +51,7 @@ logger = logging.getLogger(__name__)
 TITLE_SIMILARITY_THRESHOLD = 0.85
 RECENT_DEDUP_WINDOW = 250
 DEDUP_DETAILS_LIMIT = 20
+CONCURRENT_FETCH_LIMIT = 5
 
 TRACKING_QUERY_KEYS = frozenset(
     {
@@ -56,6 +69,17 @@ TRACKING_QUERY_KEYS = frozenset(
 )
 
 ALLOWED_SORT_BY = frozenset({"id", "weight", "last_fetched_at"})
+
+_TITLE_LEADING_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"【[^】]{1,30}】"
+    r"|\[[^\]]{1,30}\]"
+    r"|（[^）]{1,30}）"
+    r"|\([^)]{1,30}\)"
+    r"|(?:快讯|重磅|突发|深度|独家|早报|晚报|精选|Breaking)\s*[:：]"
+    r")\s*",
+    re.IGNORECASE,
+)
 
 
 def _utcnow() -> datetime:
@@ -99,13 +123,42 @@ def compute_url_hash(url: str) -> str:
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
+def strip_title_prefix(title: str) -> str:
+    """Strip common Chinese/English media prefixes (【机器之心】, 快讯：, Breaking:)."""
+    current = (title or "").strip()
+    while current:
+        stripped = _TITLE_LEADING_PREFIX_RE.sub("", current, count=1).strip()
+        if not stripped or stripped == current:
+            break
+        current = stripped
+    return current
+
+
 def normalize_title(title: str) -> str:
-    return re.sub(r"[\W_]+", "", (title or "").strip().lower())
+    cleaned = strip_title_prefix(title)
+    return re.sub(r"[\W_]+", "", cleaned.lower())
 
 
 def compute_title_fingerprint(title: str) -> str:
     norm = normalize_title(title)
     return hashlib.sha256(norm.encode()).hexdigest()[:32]
+
+
+def compute_title_similarity(norm_a: str, norm_b: str) -> float:
+    """Hybrid similarity combining SequenceMatcher and char 2-gram Jaccard for Chinese titles."""
+    if not norm_a or not norm_b:
+        return 0.0
+    if norm_a == norm_b:
+        return 1.0
+
+    seq_ratio = difflib.SequenceMatcher(None, norm_a, norm_b).ratio()
+    if min(len(norm_a), len(norm_b)) >= 8:
+        bigrams_a = {norm_a[i : i + 2] for i in range(len(norm_a) - 1)}
+        bigrams_b = {norm_b[i : i + 2] for i in range(len(norm_b) - 1)}
+        union = bigrams_a | bigrams_b
+        bigram_jaccard = (len(bigrams_a & bigrams_b) / len(union)) if union else 0.0
+        return max(seq_ratio, bigram_jaccard)
+    return seq_ratio
 
 
 def _parse_feed_xml(xml_text: str) -> list[dict[str, Any]]:
@@ -114,7 +167,7 @@ def _parse_feed_xml(xml_text: str) -> list[dict[str, Any]]:
 
 
 def _build_fallback_mock_items(source: Source) -> list[dict[str, Any]]:
-    """Deterministic fallback RSS items when offline or in mock mode."""
+    """Deterministic fallback RSS items strictly for `mock://` demonstration/test sources."""
     today = today_str()
     slug = hashlib.sha256(f"{source.id}:{source.name}".encode()).hexdigest()[:8]
     tags = list(source.tags or []) or ["AI", "工作流"]
@@ -161,6 +214,7 @@ def serialize_source(
     source: Source,
     *,
     material_count: int = 0,
+    health: dict[str, Any] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     next_fetch_at, is_due = compute_source_schedule(source, now=now)
@@ -178,6 +232,7 @@ def serialize_source(
         "material_count": int(material_count),
         "next_fetch_at": next_fetch_at,
         "is_due": is_due,
+        "health": state_store.format_public_health(health),
         "created_at": source.created_at.isoformat() if source.created_at else None,
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
     }
@@ -222,7 +277,7 @@ def _find_duplicate_match(
     seen_url_map: dict[str, tuple[Material | None, str]],
     seen_batch_titles: list[tuple[str, Material | None, str]],
 ) -> tuple[Material | None, str | None, float | None, str | None]:
-    """Check URL SHA-256 dedup and title similarity (>= 0.85) dedup with transparent reason."""
+    """Check URL SHA-256 dedup and hybrid Chinese title similarity (>= 0.85) dedup."""
     url_hash = compute_url_hash(url)
     norm_title = normalize_title(title)
     title_fp = compute_title_fingerprint(title)
@@ -252,12 +307,12 @@ def _find_duplicate_match(
             existing_norm = normalize_title(existing.title)
             if not existing_norm:
                 continue
-            ratio = difflib.SequenceMatcher(None, norm_title, existing_norm).ratio()
+            ratio = compute_title_similarity(norm_title, existing_norm)
             if ratio >= TITLE_SIMILARITY_THRESHOLD:
                 return existing, "title_similarity", round(ratio, 3), existing.title
 
         for batch_norm, batch_mat, batch_title in seen_batch_titles:
-            ratio = difflib.SequenceMatcher(None, norm_title, batch_norm).ratio()
+            ratio = compute_title_similarity(norm_title, batch_norm)
             if ratio >= TITLE_SIMILARITY_THRESHOLD:
                 return batch_mat, "title_similarity", round(ratio, 3), batch_title
 
@@ -314,9 +369,15 @@ def list_sources(
         )
 
     counts_map = _get_source_material_counts(db)
+    health_map = state_store.get_all_source_health()
     now = _utcnow()
     return [
-        serialize_source(row, material_count=counts_map.get(row.id, 0), now=now)
+        serialize_source(
+            row,
+            material_count=counts_map.get(row.id, 0),
+            health=health_map.get(str(row.id)),
+            now=now,
+        )
         for row in rows
     ]
 
@@ -339,7 +400,7 @@ def create_source(db: Session, payload: SourceCreate) -> dict[str, Any]:
     db.add(source)
     db.commit()
     db.refresh(source)
-    return serialize_source(source, material_count=0, now=now)
+    return serialize_source(source, material_count=0, health=None, now=now)
 
 
 def update_source(db: Session, source_id: int, payload: SourceUpdate) -> dict[str, Any]:
@@ -358,7 +419,8 @@ def update_source(db: Session, source_id: int, payload: SourceUpdate) -> dict[st
     db.commit()
     db.refresh(source)
     mat_count = _get_single_source_material_count(db, source.id)
-    return serialize_source(source, material_count=mat_count)
+    health = state_store.get_source_health(source.id)
+    return serialize_source(source, material_count=mat_count, health=health)
 
 
 def delete_source(db: Session, source_id: int) -> dict[str, Any]:
@@ -367,6 +429,7 @@ def delete_source(db: Session, source_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"订阅源 #{source_id} 不存在")
     db.delete(source)
     db.commit()
+    state_store.remove_source_health(source_id)
     return {"deleted": True, "id": source_id}
 
 
@@ -379,136 +442,215 @@ def toggle_source(db: Session, source_id: int) -> dict[str, Any]:
     db.commit()
     db.refresh(source)
     mat_count = _get_single_source_material_count(db, source.id)
-    return serialize_source(source, material_count=mat_count)
+    health = state_store.get_source_health(source.id)
+    return serialize_source(source, material_count=mat_count, health=health)
 
 
-async def _fetch_feed_items(source: Source) -> tuple[list[dict[str, Any]], str, str | None]:
-    """Fetch RSS/Atom items over SSRF-checked HTTP with graceful offline/mock fallback."""
+async def _fetch_feed_items(
+    source: Source,
+    *,
+    etag: str | None = None,
+    last_modified: str | None = None,
+) -> tuple[list[dict[str, Any]], str, str | None, dict[str, Any]]:
+    """Fetch RSS/Atom items honestly: ONLY `mock://` returns fallback items; real URLs fail cleanly.
+
+    Returns `(items, fetch_mode, error_message, http_meta)`.
+    """
     url = (source.url or "").strip()
-    if not url or url.startswith("mock://"):
-        return _build_fallback_mock_items(source), "fallback", None
+    if url.startswith("mock://"):
+        return _build_fallback_mock_items(source), "fallback", None, {}
+
+    if not url:
+        return [], "failed", "该订阅源未配置有效的 RSS/Atom 地址，未执行抓取。", {}
 
     ok_url, reason = validate_outbound_url(url, resolve_dns=False)
     if not ok_url:
         logger.warning("Blocked outbound RSS fetch for source #%s (%s): %s", source.id, url, reason)
-        return _build_fallback_mock_items(source), "fallback", reason
+        return [], "failed", reason, {}
 
     try:
-        _, _, xml_text = await _safe_http_get(
+        _, _, xml_text, http_meta = await _safe_http_get(
             url,
             accept="application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.5",
+            etag=etag,
+            last_modified=last_modified,
         )
+        if http_meta.get("not_modified"):
+            return [], "not_modified", None, http_meta
+
         parsed = parse_feed_document(xml_text)
         if parsed["items"]:
-            return parsed["items"], "live", None
-        error_msg = "订阅源返回了空的 RSS/Atom 条目列表，已切换为兜底示例数据。"
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "RSS fetch failed for source #%s (%s): %s; falling back to mock items",
-            source.id,
-            url,
-            exc,
+            return parsed["items"], "live", None, http_meta
+        return (
+            [],
+            "failed",
+            "订阅源返回了空的 RSS/Atom 条目列表，未写入任何素材。",
+            http_meta,
         )
-        error_msg = f"实时抓取失败（{exc}），已自动回退到离线兜底示例素材。"
+    except ValueError as exc:
+        return [], "failed", str(exc), {}
+    except ET.ParseError:
+        return (
+            [],
+            "failed",
+            "订阅源返回的 XML 格式无法解析（非标准 RSS/Atom），未写入假数据。",
+            {},
+        )
+    except httpx.HTTPStatusError as exc:
+        return (
+            [],
+            "failed",
+            f"订阅源返回 HTTP {exc.response.status_code}，抓取失败（未写入假数据）。",
+            {"status_code": int(exc.response.status_code)},
+        )
+    except httpx.TimeoutException as exc:
+        logger.warning("RSS fetch timed out for source #%s (%s): %s", source.id, url, exc)
+        return (
+            [],
+            "failed",
+            "实时抓取失败（连接或读取超时），未写入假数据。",
+            {},
+        )
+    except httpx.ConnectError as exc:
+        logger.warning("RSS fetch connect error for source #%s (%s): %s", source.id, url, exc)
+        return (
+            [],
+            "failed",
+            "实时抓取失败（网络连接失败），未写入假数据。",
+            {},
+        )
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc).strip() or type(exc).__name__
+        logger.warning("RSS fetch failed for source #%s (%s): %s", source.id, url, detail)
+        return (
+            [],
+            "failed",
+            f"实时抓取失败（{detail}），未写入假数据。",
+            {},
+        )
 
-    return _build_fallback_mock_items(source), "fallback", error_msg
 
-
-async def fetch_source(db: Session, source_id: int) -> dict[str, Any]:
-    source = db.get(Source, source_id)
-    if source is None:
-        raise HTTPException(status_code=404, detail=f"订阅源 #{source_id} 不存在")
-
-    raw_items, fetch_mode, error_message = await _fetch_feed_items(source)
-    recent_materials = list(
-        db.scalars(
-            select(Material)
-            .order_by(Material.fetched_at.desc(), Material.id.desc())
-            .limit(RECENT_DEDUP_WINDOW)
-        ).all()
-    )
-
-    seen_url_map: dict[str, tuple[Material | None, str]] = {}
-    for mat in recent_materials:
-        if mat.url_hash:
-            seen_url_map.setdefault(mat.url_hash, (mat, mat.title))
-        if mat.url:
-            canonical_hash = compute_url_hash(mat.url)
-            if canonical_hash:
-                seen_url_map.setdefault(canonical_hash, (mat, mat.title))
-
-    seen_batch_titles: list[tuple[str, Material | None, str]] = []
+def _ingest_source_fetch_result(
+    db: Session,
+    source: Source,
+    *,
+    raw_items: list[dict[str, Any]],
+    fetch_mode: str,
+    error_message: str | None,
+    http_meta: dict[str, Any],
+    duration_ms: int,
+    scope: str,
+) -> dict[str, Any]:
+    """Deduplicate and persist fetched items for one source, updating health & fetch history."""
+    now = _utcnow()
     inserted_materials: list[Material] = []
     url_dedup_count = 0
     title_dedup_count = 0
     dedup_details: list[dict[str, Any]] = []
-    now = _utcnow()
 
-    for item in raw_items:
-        title = (item.get("title") or "").strip()
-        if not title:
-            continue
-        url = (item.get("url") or "").strip()
-        matched_mat, reason, similarity, matched_title = _find_duplicate_match(
-            db=db,
-            title=title,
-            url=url,
-            recent_materials=recent_materials,
-            seen_url_map=seen_url_map,
-            seen_batch_titles=seen_batch_titles,
+    if raw_items:
+        recent_materials = list(
+            db.scalars(
+                select(Material)
+                .order_by(Material.fetched_at.desc(), Material.id.desc())
+                .limit(RECENT_DEDUP_WINDOW)
+            ).all()
         )
-        if reason is not None:
-            if reason == "url":
-                url_dedup_count += 1
-            else:
-                title_dedup_count += 1
-            if len(dedup_details) < DEDUP_DETAILS_LIMIT:
-                dedup_details.append(
-                    {
-                        "title": title,
-                        "url": url,
-                        "reason": reason,
-                        "similarity": similarity,
-                        "matched_title": matched_title or (matched_mat.title if matched_mat else ""),
-                    }
-                )
-            continue
 
-        url_hash = compute_url_hash(url)
-        title_fp = compute_title_fingerprint(title)
-        merged_tags = list(dict.fromkeys([*(source.tags or []), *(item.get("tags") or [])]))
-        content = (item.get("content") or item.get("summary") or title).strip()
-        summary = (item.get("summary") or content[:220]).strip()
+        seen_url_map: dict[str, tuple[Material | None, str]] = {}
+        for mat in recent_materials:
+            if mat.url_hash:
+                seen_url_map.setdefault(mat.url_hash, (mat, mat.title))
+            if mat.url:
+                canonical_hash = compute_url_hash(mat.url)
+                if canonical_hash:
+                    seen_url_map.setdefault(canonical_hash, (mat, mat.title))
 
-        material = Material(
-            source_id=source.id,
-            title=title,
-            url=url,
-            summary=summary,
-            content=content,
-            source_name=source.name,
-            tags=merged_tags,
-            published_at=item.get("published_at") or now,
-            fetched_at=now,
-            url_hash=url_hash,
-            title_fingerprint=title_fp,
-            is_manual=False,
-            created_at=now,
-        )
-        db.add(material)
-        inserted_materials.append(material)
-        recent_materials.insert(0, material)
-        if url_hash:
-            seen_url_map[url_hash] = (material, title)
-        seen_batch_titles.append((normalize_title(title), material, title))
+        seen_batch_titles: list[tuple[str, Material | None, str]] = []
 
-    source.last_fetched_at = now
-    source.updated_at = now
-    db.commit()
-    for mat in inserted_materials:
-        db.refresh(mat)
+        for item in raw_items:
+            title = (item.get("title") or "").strip()
+            if not title:
+                continue
+            url = (item.get("url") or "").strip()
+            matched_mat, reason, similarity, matched_title = _find_duplicate_match(
+                db=db,
+                title=title,
+                url=url,
+                recent_materials=recent_materials,
+                seen_url_map=seen_url_map,
+                seen_batch_titles=seen_batch_titles,
+            )
+            if reason is not None:
+                if reason == "url":
+                    url_dedup_count += 1
+                else:
+                    title_dedup_count += 1
+                if len(dedup_details) < DEDUP_DETAILS_LIMIT:
+                    dedup_details.append(
+                        {
+                            "title": title,
+                            "url": url,
+                            "reason": reason,
+                            "similarity": similarity,
+                            "matched_title": matched_title
+                            or (matched_mat.title if matched_mat else ""),
+                        }
+                    )
+                continue
+
+            url_hash = compute_url_hash(url)
+            title_fp = compute_title_fingerprint(title)
+            merged_tags = list(dict.fromkeys([*(source.tags or []), *(item.get("tags") or [])]))
+            content = (item.get("content") or item.get("summary") or title).strip()
+            summary = (item.get("summary") or content[:220]).strip()
+
+            material = Material(
+                source_id=source.id,
+                title=title,
+                url=url,
+                summary=summary,
+                content=content,
+                source_name=source.name,
+                tags=merged_tags,
+                published_at=item.get("published_at") or now,
+                fetched_at=now,
+                url_hash=url_hash,
+                title_fingerprint=title_fp,
+                is_manual=False,
+                created_at=now,
+            )
+            db.add(material)
+            inserted_materials.append(material)
+            recent_materials.insert(0, material)
+            if url_hash:
+                seen_url_map[url_hash] = (material, title)
+            seen_batch_titles.append((normalize_title(title), material, title))
+
+    if fetch_mode != "failed":
+        source.last_fetched_at = now
+        source.updated_at = now
+        db.commit()
+        for mat in inserted_materials:
+            db.refresh(mat)
+    else:
+        db.rollback()
 
     deduplicated_count = url_dedup_count + title_dedup_count
+    state_store.record_source_fetch_result(
+        source_id=source.id,
+        source_name=source.name,
+        scope=scope,
+        fetch_mode=fetch_mode,
+        fetched_count=len(raw_items),
+        inserted_count=len(inserted_materials),
+        deduplicated_count=deduplicated_count,
+        duration_ms=duration_ms,
+        error_message=error_message,
+        etag=http_meta.get("etag"),
+        last_modified=http_meta.get("last_modified"),
+    )
+
     return {
         "source_id": source.id,
         "fetched_count": len(raw_items),
@@ -517,35 +659,133 @@ async def fetch_source(db: Session, source_id: int) -> dict[str, Any]:
         "url_dedup_count": url_dedup_count,
         "title_dedup_count": title_dedup_count,
         "fetch_mode": fetch_mode,
+        "not_modified": fetch_mode == "not_modified",
+        "duration_ms": duration_ms,
         "error_message": error_message,
         "dedup_details": dedup_details,
         "materials": [serialize_material(m) for m in inserted_materials],
     }
 
 
+async def fetch_source(
+    db: Session,
+    source_id: int,
+    *,
+    scope: str = "single",
+) -> dict[str, Any]:
+    source = db.get(Source, source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail=f"订阅源 #{source_id} 不存在")
+
+    prev_health = state_store.get_source_health(source.id) or {}
+    t0 = time.perf_counter()
+    raw_items, fetch_mode, error_message, http_meta = await _fetch_feed_items(
+        source,
+        etag=prev_health.get("etag"),
+        last_modified=prev_health.get("last_modified"),
+    )
+    duration_ms = max(0, int((time.perf_counter() - t0) * 1000))
+
+    return _ingest_source_fetch_result(
+        db,
+        source,
+        raw_items=raw_items,
+        fetch_mode=fetch_mode,
+        error_message=error_message,
+        http_meta=http_meta,
+        duration_ms=duration_ms,
+        scope=scope,
+    )
+
+
+async def _timed_fetch_feed(
+    source: Source,
+    prev_health: dict[str, Any] | None,
+) -> tuple[Source, list[dict[str, Any]], str, str | None, dict[str, Any], int]:
+    t0 = time.perf_counter()
+    health = prev_health or {}
+    raw_items, fetch_mode, error_message, http_meta = await _fetch_feed_items(
+        source,
+        etag=health.get("etag"),
+        last_modified=health.get("last_modified"),
+    )
+    duration_ms = max(0, int((time.perf_counter() - t0) * 1000))
+    return source, raw_items, fetch_mode, error_message, http_meta, duration_ms
+
+
+async def _fetch_raw_feeds_concurrently(
+    sources: list[Source],
+    health_map: dict[str, dict[str, Any]],
+) -> list[tuple[Source, list[dict[str, Any]], str, str | None, dict[str, Any], int]]:
+    """Run network fetches concurrently with bounded Semaphore(5) when an event loop is active."""
+    if not sources:
+        return []
+
+    try:
+        asyncio.get_running_loop()
+        has_loop = True
+    except RuntimeError:
+        has_loop = False
+
+    if not has_loop or len(sources) == 1:
+        sequential_results = []
+        for src in sources:
+            sequential_results.append(await _timed_fetch_feed(src, health_map.get(str(src.id))))
+        return sequential_results
+
+    semaphore = asyncio.Semaphore(CONCURRENT_FETCH_LIMIT)
+
+    async def _bounded(src: Source):
+        async with semaphore:
+            return await _timed_fetch_feed(src, health_map.get(str(src.id)))
+
+    return list(await asyncio.gather(*(_bounded(src) for src in sources)))
+
+
 async def _fetch_source_batch(
     db: Session,
     sources: list[Source],
+    *,
+    scope: str = "all",
 ) -> dict[str, Any]:
+    batch_t0 = time.perf_counter()
+    health_map = state_store.get_all_source_health()
+
+    # Phase 1: Concurrent network fetches (bounded by Semaphore(5))
+    fetched_batch = await _fetch_raw_feeds_concurrently(sources, health_map)
+
+    # Phase 2: Sequential dedup, SQLite writes, and state_store updates
     total_fetched = 0
     total_inserted = 0
     total_dedup = 0
     total_url_dedup = 0
     total_title_dedup = 0
+    failed_sources_count = 0
     all_materials: list[dict[str, Any]] = []
     dedup_details: list[dict[str, Any]] = []
     per_source_results: list[dict[str, Any]] = []
     modes: set[str] = set()
     errors: list[str] = []
 
-    for src in sources:
-        res = await fetch_source(db, src.id)
+    for src, raw_items, fetch_mode, error_message, http_meta, duration_ms in fetched_batch:
+        res = _ingest_source_fetch_result(
+            db,
+            src,
+            raw_items=raw_items,
+            fetch_mode=fetch_mode,
+            error_message=error_message,
+            http_meta=http_meta,
+            duration_ms=duration_ms,
+            scope=scope,
+        )
         total_fetched += res["fetched_count"]
         total_inserted += res["inserted_count"]
         total_dedup += res["deduplicated_count"]
         total_url_dedup += res["url_dedup_count"]
         total_title_dedup += res["title_dedup_count"]
         modes.add(res["fetch_mode"])
+        if res["fetch_mode"] == "failed":
+            failed_sources_count += 1
         if res.get("error_message"):
             errors.append(f"{src.name}: {res['error_message']}")
         all_materials.extend(res["materials"])
@@ -562,6 +802,8 @@ async def _fetch_source_batch(
                 "url_dedup_count": res["url_dedup_count"],
                 "title_dedup_count": res["title_dedup_count"],
                 "fetch_mode": res["fetch_mode"],
+                "error_message": res["error_message"],
+                "duration_ms": res["duration_ms"],
             }
         )
 
@@ -572,14 +814,18 @@ async def _fetch_source_batch(
     else:
         agg_mode = "mixed"
 
+    total_duration_ms = max(0, int((time.perf_counter() - batch_t0) * 1000))
     return {
         "sources_processed": len(sources),
+        "failed_sources_count": failed_sources_count,
         "fetched_count": total_fetched,
         "inserted_count": total_inserted,
         "deduplicated_count": total_dedup,
         "url_dedup_count": total_url_dedup,
         "title_dedup_count": total_title_dedup,
         "fetch_mode": agg_mode,
+        "not_modified": bool(sources) and agg_mode == "not_modified",
+        "duration_ms": total_duration_ms,
         "error_message": "；".join(errors[:3]) if errors else None,
         "dedup_details": dedup_details,
         "materials": all_materials,
@@ -595,10 +841,10 @@ async def fetch_all_active_sources(db: Session) -> dict[str, Any]:
             .order_by(Source.weight.desc(), Source.id.asc())
         ).all()
     )
-    return await _fetch_source_batch(db, active_rss_sources)
+    return await _fetch_source_batch(db, active_rss_sources, scope="all")
 
 
-async def fetch_due_sources(db: Session) -> dict[str, Any]:
+async def fetch_due_sources(db: Session, *, scope: str = "due") -> dict[str, Any]:
     now = _utcnow()
     active_rss_sources = list(
         db.scalars(
@@ -608,7 +854,7 @@ async def fetch_due_sources(db: Session) -> dict[str, Any]:
         ).all()
     )
     due_sources = [src for src in active_rss_sources if compute_source_schedule(src, now)[1]]
-    batch = await _fetch_source_batch(db, due_sources)
+    batch = await _fetch_source_batch(db, due_sources, scope=scope)
     result = {
         "due_count": len(due_sources),
         **batch,
@@ -618,8 +864,188 @@ async def fetch_due_sources(db: Session) -> dict[str, Any]:
     return result
 
 
+async def _scheduled_fetch_due_runner(db: Session) -> dict[str, Any]:
+    return await fetch_due_sources(db, scope="scheduled")
+
+
 # Register due-source runner on the lightweight periodic scheduler
-sources_scheduler.register_runner(fetch_due_sources)
+sources_scheduler.register_runner(_scheduled_fetch_due_runner)
+
+
+def get_health_summary(db: Session) -> dict[str, Any]:
+    """Return per-RSS health counts and latest 30 fetch run logs."""
+    rss_sources = list(
+        db.scalars(select(Source).where(Source.source_type == "rss")).all()
+    )
+    health_map = state_store.get_all_source_health()
+
+    healthy_count = 0
+    failing_count = 0
+    untested_count = 0
+
+    for src in rss_sources:
+        info = health_map.get(str(src.id))
+        if not info or not info.get("last_status"):
+            untested_count += 1
+        elif info.get("last_status") == "failed":
+            failing_count += 1
+        else:
+            healthy_count += 1
+
+    return {
+        "total_rss": len(rss_sources),
+        "healthy_count": healthy_count,
+        "failing_count": failing_count,
+        "untested_count": untested_count,
+        "recent_runs": state_store.get_fetch_history(),
+    }
+
+
+def _collect_opml_outlines(
+    element: ET.Element,
+    folder_tags: list[str],
+    entries: list[dict[str, Any]],
+) -> None:
+    for child in element:
+        tag_name = child.tag.rsplit("}", 1)[-1].lower()
+        if tag_name != "outline":
+            _collect_opml_outlines(child, folder_tags, entries)
+            continue
+
+        attrs_lower = {k.lower(): (v or "").strip() for k, v in child.attrib.items()}
+        xml_url = attrs_lower.get("xmlurl", "")
+        label = attrs_lower.get("title") or attrs_lower.get("text") or ""
+
+        if xml_url:
+            parsed_url = urlparse(xml_url)
+            fallback_name = parsed_url.netloc.removeprefix("www.") or xml_url[:60]
+            entries.append(
+                {
+                    "name": (label or fallback_name)[:200],
+                    "url": xml_url[:1000],
+                    "tags": list(folder_tags) if folder_tags else ["OPML导入"],
+                }
+            )
+            continue
+
+        next_tags = [*folder_tags, label] if label else list(folder_tags)
+        _collect_opml_outlines(child, next_tags, entries)
+
+
+def import_opml(db: Session, payload: OpmlImportRequest) -> dict[str, Any]:
+    """Parse OPML 1.0/2.0 XML and batch-import deduplicated RSS sources."""
+    try:
+        root = parse_xml_resilient(payload.opml_xml)
+    except ET.ParseError as exc:
+        raise HTTPException(status_code=400, detail=f"OPML XML 格式无效：{exc}") from exc
+
+    entries: list[dict[str, Any]] = []
+    _collect_opml_outlines(root, [], entries)
+    if not entries:
+        raise HTTPException(
+            status_code=400,
+            detail="未在 OPML 中找到包含 xmlUrl 的有效 RSS 订阅条目。",
+        )
+
+    existing_sources = db.scalars(select(Source).where(Source.source_type == "rss")).all()
+    existing_norm_urls = {_normalize_url(src.url) for src in existing_sources if src.url}
+
+    now = _utcnow()
+    imported_sources: list[Source] = []
+    skipped_urls: list[str] = []
+
+    for entry in entries:
+        parsed_entry_url = urlparse(entry["url"])
+        if parsed_entry_url.scheme.lower() not in ("http", "https") or not parsed_entry_url.netloc:
+            skipped_urls.append(entry["url"])
+            continue
+        norm_url = _normalize_url(entry["url"])
+        if not norm_url or norm_url in existing_norm_urls:
+            skipped_urls.append(entry["url"])
+            continue
+
+        existing_norm_urls.add(norm_url)
+        src = Source(
+            name=entry["name"],
+            source_type=SourceType.RSS.value,
+            url=entry["url"],
+            fetch_interval_minutes=payload.default_interval_minutes,
+            tags=list(dict.fromkeys(entry["tags"]))[:6],
+            ip_topic=payload.default_ip_topic,
+            weight=payload.default_weight,
+            is_active=True,
+            last_fetched_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(src)
+        imported_sources.append(src)
+
+    db.commit()
+    for src in imported_sources:
+        db.refresh(src)
+
+    return {
+        "total_found": len(entries),
+        "imported_count": len(imported_sources),
+        "skipped_count": len(skipped_urls),
+        "sources": [
+            serialize_source(src, material_count=0, health=None, now=now)
+            for src in imported_sources
+        ],
+        "skipped_urls": skipped_urls,
+    }
+
+
+def export_opml(db: Session) -> dict[str, Any]:
+    """Export configured RSS sources as clean OPML 2.0 XML grouped by primary tag."""
+    rss_sources = list(
+        db.scalars(
+            select(Source)
+            .where(Source.source_type == "rss")
+            .order_by(Source.id.asc())
+        ).all()
+    )
+
+    opml_root = ET.Element("opml", {"version": "2.0"})
+    head = ET.SubElement(opml_root, "head")
+    title_el = ET.SubElement(head, "title")
+    title_el.text = "ContentForge 信息源订阅列表"
+    date_el = ET.SubElement(head, "dateCreated")
+    date_el.text = _utcnow().strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+    body = ET.SubElement(opml_root, "body")
+    grouped: dict[str, list[Source]] = {}
+    for src in rss_sources:
+        if not (src.url or "").strip():
+            continue
+        folder = str(src.tags[0]).strip() if src.tags else "默认订阅"
+        grouped.setdefault(folder or "默认订阅", []).append(src)
+
+    exported_count = 0
+    for folder_name, group_sources in grouped.items():
+        folder_el = ET.SubElement(body, "outline", {"text": folder_name, "title": folder_name})
+        for src in group_sources:
+            ET.SubElement(
+                folder_el,
+                "outline",
+                {
+                    "type": "rss",
+                    "text": src.name,
+                    "title": src.name,
+                    "xmlUrl": src.url,
+                },
+            )
+            exported_count += 1
+
+    ET.indent(opml_root, space="  ")
+    xml_body = ET.tostring(opml_root, encoding="unicode")
+    opml_xml = f'<?xml version="1.0" encoding="UTF-8"?>\n{xml_body}\n'
+    return {
+        "filename": "contentforge-sources.opml",
+        "opml_xml": opml_xml,
+        "source_count": exported_count,
+    }
 
 
 def list_materials(
@@ -642,9 +1068,7 @@ def list_materials(
 
     if hours is not None:
         cutoff = _utcnow() - timedelta(hours=hours)
-        rows = [
-            row for row in rows if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff
-        ]
+        rows = [row for row in rows if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff]
 
     if tag and tag.strip():
         target_tag = tag.strip().lower()
@@ -809,6 +1233,82 @@ async def create_manual_material(db: Session, payload: ManualMaterialCreate) -> 
         "dedup_reason": dedup_reason if deduplicated else None,
         "dedup_similarity": dedup_similarity if deduplicated else None,
         "matched_title": matched_title if deduplicated else None,
+    }
+
+
+def update_material(db: Session, material_id: int, payload: MaterialUpdate) -> dict[str, Any]:
+    """Update a raw material in-place and refresh dedup hashes."""
+    material = db.get(Material, material_id)
+    if material is None:
+        raise HTTPException(status_code=404, detail=f"原始素材 #{material_id} 不存在")
+
+    updates = payload.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        if value is not None:
+            setattr(material, field, value)
+
+    if "url" in updates:
+        material.url_hash = compute_url_hash(material.url)
+    if "title" in updates:
+        material.title_fingerprint = compute_title_fingerprint(material.title)
+
+    db.commit()
+    db.refresh(material)
+    return serialize_material(material)
+
+
+async def enrich_material_content(db: Session, material_id: int) -> dict[str, Any]:
+    """Fetch original article URL to enrich an existing material with full readable text."""
+    material = db.get(Material, material_id)
+    if material is None:
+        raise HTTPException(status_code=404, detail=f"原始素材 #{material_id} 不存在")
+
+    url = (material.url or "").strip()
+    if not url:
+        return {
+            "material": serialize_material(material),
+            "enriched": False,
+            "added_chars": 0,
+            "error": "该素材缺少原文链接，无法抓取全文。",
+        }
+
+    extracted = await extract_webpage(url)
+    if not extracted.get("success"):
+        return {
+            "material": serialize_material(material),
+            "enriched": False,
+            "added_chars": 0,
+            "error": extracted.get("error") or "未能从原文链接提取有效正文。",
+        }
+
+    old_content = (material.content or "").strip()
+    new_content = (extracted.get("content") or "").strip()
+    is_placeholder = "自动正文提取未成功" in old_content
+
+    if new_content and (len(new_content) > len(old_content) or is_placeholder):
+        added_chars = max(0, len(new_content) - (0 if is_placeholder else len(old_content)))
+        material.content = new_content
+        if (not (material.summary or "").strip() or is_placeholder) and extracted.get("summary"):
+            material.summary = str(extracted["summary"])[:300]
+        if extracted.get("suggested_tags"):
+            merged_tags = list(
+                dict.fromkeys([*(material.tags or []), *(extracted["suggested_tags"] or [])])
+            )[:6]
+            material.tags = merged_tags
+        db.commit()
+        db.refresh(material)
+        return {
+            "material": serialize_material(material),
+            "enriched": True,
+            "added_chars": added_chars,
+            "error": None,
+        }
+
+    return {
+        "material": serialize_material(material),
+        "enriched": False,
+        "added_chars": 0,
+        "error": None,
     }
 
 

@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.responses import ok
 from app.modules.sources import service
+from app.modules.sources.scheduler import sources_scheduler
 from app.modules.sources.schemas import (
     ManualMaterialCreate,
+    MaterialUpdate,
+    OpmlImportRequest,
     ParseUrlRequest,
     SchedulerToggleRequest,
     SourceCreate,
@@ -31,7 +34,7 @@ def list_sources(
     q: Annotated[str | None, Query()] = None,
     sort_by: Annotated[str | None, Query()] = None,
 ) -> dict[str, Any]:
-    """List configured sources with material counts, schedule status, filter & sort."""
+    """List configured sources with material counts, schedule status, health, filter & sort."""
     return ok(
         service.list_sources(
             db,
@@ -52,6 +55,27 @@ def create_source(
     return ok(service.create_source(db, payload))
 
 
+@router.get("/health-summary")
+def get_health_summary(db: DbSession) -> dict[str, Any]:
+    """Return RSS source health overview and recent fetch history logs."""
+    return ok(service.get_health_summary(db))
+
+
+@router.post("/opml/import")
+def import_opml(
+    payload: OpmlImportRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Batch-import RSS subscriptions from OPML 1.0/2.0 XML."""
+    return ok(service.import_opml(db, payload))
+
+
+@router.get("/opml/export")
+def export_opml(db: DbSession) -> dict[str, Any]:
+    """Export current RSS subscriptions as OPML 2.0 XML."""
+    return ok(service.export_opml(db))
+
+
 @router.post("/test-feed")
 async def test_feed(payload: TestFeedRequest) -> dict[str, Any]:
     """Test RSS/Atom feed connectivity and preview latest entries without saving."""
@@ -60,19 +84,21 @@ async def test_feed(payload: TestFeedRequest) -> dict[str, Any]:
 
 @router.post("/fetch-all")
 async def fetch_all_sources(db: DbSession) -> dict[str, Any]:
-    """Fetch materials from all active RSS sources."""
+    """Fetch materials concurrently from all active RSS sources."""
     return ok(await service.fetch_all_active_sources(db))
 
 
 @router.post("/fetch-due")
 async def fetch_due_sources(db: DbSession) -> dict[str, Any]:
     """Fetch only active RSS sources that are currently due based on interval."""
+    sources_scheduler.ensure_started_if_enabled()
     return ok(await service.fetch_due_sources(db))
 
 
 @router.get("/scheduler/status")
-def get_scheduler_status(db: DbSession) -> dict[str, Any]:
-    """Return built-in periodic fetch scheduler status and due source count."""
+async def get_scheduler_status(db: DbSession) -> dict[str, Any]:
+    """Return built-in periodic fetch scheduler status (auto-resumes if persisted enabled)."""
+    sources_scheduler.ensure_started_if_enabled()
     return ok(service.get_scheduler_status(db))
 
 
@@ -130,6 +156,16 @@ async def create_manual_material(
     return ok(await service.create_manual_material(db, payload))
 
 
+@router.put("/materials/{material_id}")
+def update_material(
+    material_id: int,
+    payload: MaterialUpdate,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Edit an existing raw material in-place and recompute dedup fingerprints."""
+    return ok(service.update_material(db, material_id, payload))
+
+
 @router.delete("/materials/{material_id}")
 def delete_material(
     material_id: int,
@@ -146,6 +182,15 @@ def material_to_topic(
 ) -> dict[str, Any]:
     """Convert any existing pool material into a jump-queue manual topic for Studio."""
     return ok(service.material_to_topic(db, material_id))
+
+
+@router.post("/materials/{material_id}/enrich-content")
+async def enrich_material_content(
+    material_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Fetch original article URL and enrich existing material with full readable text."""
+    return ok(await service.enrich_material_content(db, material_id))
 
 
 @router.put("/{source_id}")
