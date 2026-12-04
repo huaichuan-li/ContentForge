@@ -8,12 +8,21 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.image_gen import (
+    SUPPORTED_IMAGE_RATIOS,
+    SUPPORTED_IMAGE_STYLES,
+    SUPPORTED_IMAGE_USAGES,
+    get_image_generator_client,
+    is_safe_image_url,
+)
 from app.core.llm import get_llm_client
 from app.core.models import (
     Article,
     Material,
+    RuntimeKV,
     Template,
     TopicBriefing,
     TopicMaterialLink,
@@ -23,8 +32,11 @@ from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
 from app.modules.studio.schemas import (
     StudioArticleSaveRequest,
     StudioGenerateRequest,
+    StudioImageGenerateRequest,
     StudioRegenerateRequest,
 )
+
+MAX_IMAGES_PER_ARTICLE = 12
 
 
 def _serialize_material(material: Material) -> dict[str, Any]:
@@ -623,6 +635,29 @@ def _markdown_to_wechat_html(markdown_text: str, citations: list[dict[str, Any]]
             )
             continue
 
+        img_match = re.match(r"^!\[([^\]]*)\]\((\S+)\)$", line)
+        if img_match:
+            flush_paragraph()
+            flush_list()
+            img_alt = img_match.group(1).strip()
+            img_url = img_match.group(2).strip()
+            if is_safe_image_url(img_url):
+                escaped_url = html_lib.escape(img_url, quote=True)
+                escaped_alt = html_lib.escape(img_alt or "文章配图", quote=True)
+                caption_html = (
+                    f'<figcaption style="margin-top:8px;font-size:12px;color:#72706b;">'
+                    f"{html_lib.escape(img_alt)}</figcaption>"
+                    if img_alt
+                    else ""
+                )
+                blocks.append(
+                    '<figure style="margin:20px 0;text-align:center;">'
+                    f'<img src="{escaped_url}" alt="{escaped_alt}" '
+                    'style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" />'
+                    f"{caption_html}</figure>"
+                )
+            continue
+
         ul_match = re.match(r"^[-*+]\s+(.*)$", line)
         if ul_match:
             flush_paragraph()
@@ -671,7 +706,12 @@ def _markdown_to_wechat_html(markdown_text: str, citations: list[dict[str, Any]]
 
 
 def _markdown_to_plain_text(markdown_text: str) -> str:
-    text = re.sub(r"^#{1,6}\s*", "", markdown_text or "", flags=re.MULTILINE)
+    text = re.sub(
+        r"!\[([^\]]*)\]\([^)\s]+\)",
+        lambda m: f"[配图：{m.group(1).strip() or '插图'}]",
+        markdown_text or "",
+    )
+    text = re.sub(r"^#{1,6}\s*", "", text, flags=re.MULTILINE)
     text = re.sub(r"^>\s*", "", text, flags=re.MULTILINE)
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = re.sub(r"\*([^*]+)\*", r"\1", text)
@@ -693,3 +733,91 @@ def export_article_wechat(db: Session, article_id: int) -> dict[str, Any]:
         "plain_text": plain_text,
         "title": article.title,
     }
+
+
+def _image_kv_key(article_id: int) -> str:
+    return f"studio_images:{article_id}"
+
+
+def list_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
+    """Return previously generated AI images associated with an article."""
+    if db.get(Article, article_id) is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    row = db.get(RuntimeKV, _image_kv_key(article_id))
+    if row is None or not isinstance(row.value, dict):
+        return []
+    raw_items = row.value.get("items")
+    if not isinstance(raw_items, list):
+        return []
+    return [dict(item) for item in raw_items if isinstance(item, dict)][:MAX_IMAGES_PER_ARTICLE]
+
+
+def _save_article_image_record(db: Session, article_id: int, record: dict[str, Any]) -> None:
+    kv_key = _image_kv_key(article_id)
+    now = utcnow()
+    row = db.get(RuntimeKV, kv_key)
+    existing: list[dict[str, Any]] = []
+    if row is not None and isinstance(row.value, dict) and isinstance(row.value.get("items"), list):
+        existing = [dict(item) for item in row.value["items"] if isinstance(item, dict)]
+
+    updated_items = [record, *existing][:MAX_IMAGES_PER_ARTICLE]
+    if row is None:
+        try:
+            db.add(RuntimeKV(key=kv_key, value={"items": updated_items}, updated_at=now))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            row = db.get(RuntimeKV, kv_key)
+            if row is not None:
+                prev_items = (
+                    list(row.value.get("items", []))
+                    if isinstance(row.value, dict)
+                    else []
+                )
+                row.value = {"items": [record, *prev_items][:MAX_IMAGES_PER_ARTICLE]}
+                row.updated_at = now
+                db.commit()
+    else:
+        row.value = {"items": updated_items}
+        row.updated_at = now
+        db.commit()
+
+
+async def generate_studio_image(
+    db: Session,
+    payload: StudioImageGenerateRequest,
+) -> dict[str, Any]:
+    """Generate a placeholder or real AI illustration and optionally save to article gallery."""
+    if payload.aspect_ratio not in SUPPORTED_IMAGE_RATIOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的图片比例: {payload.aspect_ratio}",
+        )
+    if payload.style not in SUPPORTED_IMAGE_STYLES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的配图风格: {payload.style}",
+        )
+    if payload.usage not in SUPPORTED_IMAGE_USAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的配图用途: {payload.usage}",
+        )
+
+    if payload.article_id is not None and db.get(Article, payload.article_id) is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{payload.article_id} 不存在")
+
+    client = get_image_generator_client()
+    result = await client.generate_image(
+        prompt=payload.prompt,
+        style=payload.style,
+        aspect_ratio=payload.aspect_ratio,
+        usage=payload.usage,
+        alt_text=payload.alt_text,
+    )
+    result["article_id"] = payload.article_id
+
+    if payload.article_id is not None:
+        _save_article_image_record(db, payload.article_id, result)
+
+    return result

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   BookOpen,
+  ImagePlus,
   ListTree,
   MessageSquarePlus,
   Plus,
@@ -8,12 +9,16 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { Badge, Button, SectionLabel } from '@/shared/components/ui';
+import { Badge, Button, PillChip, SectionLabel } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
   type Article,
+  type StudioGeneratedImage,
+  type StudioImageConfig,
   type Template,
 } from '@/shared/types';
+import type { GenerateImagePayload } from '../api';
+import { StudioImagePanel } from './StudioImagePanel';
 
 interface StudioInspectorPaneProps {
   article: Article | null;
@@ -23,11 +28,21 @@ interface StudioInspectorPaneProps {
   draftOutline: string[];
   personalViewpoint: string;
   isRegenerating: boolean;
+  activeTab: 'assistant' | 'images';
+  imageConfig: StudioImageConfig | null;
+  articleImages: StudioGeneratedImage[];
+  isGeneratingImage: boolean;
+  onTabChange: (tab: 'assistant' | 'images') => void;
   onTitleChange: (next: string) => void;
   onOutlineChange: (next: string[]) => void;
   onPersonalViewpointChange: (next: string) => void;
   onRegenerateWithTemplate: (templateId: number) => void;
   onRegenerateWithInstruction: (instruction: string) => void;
+  onGenerateImage: (payload: GenerateImagePayload) => Promise<void>;
+  onInsertImageMarkdown: (
+    markdownSnippet: string,
+    placement: 'top' | 'cursor' | 'end',
+  ) => void;
   onGoToTemplates: () => void;
 }
 
@@ -39,11 +54,18 @@ export function StudioInspectorPane({
   draftOutline,
   personalViewpoint,
   isRegenerating,
+  activeTab,
+  imageConfig,
+  articleImages,
+  isGeneratingImage,
+  onTabChange,
   onTitleChange,
   onOutlineChange,
   onPersonalViewpointChange,
   onRegenerateWithTemplate,
   onRegenerateWithInstruction,
+  onGenerateImage,
+  onInsertImageMarkdown,
   onGoToTemplates,
 }: StudioInspectorPaneProps) {
   const [altTemplateId, setAltTemplateId] = useState<string>('');
@@ -86,14 +108,28 @@ export function StudioInspectorPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#faf8f5]">
-      {/* Right Rail Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[#72706b]" strokeWidth={1.75} />
-          <h2 className="text-[14px] font-medium leading-[1.35] text-[#27251e]">
+      {/* Right Rail Header with Assistant / AI Image Tabs */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-3.5 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <PillChip
+            active={activeTab === 'assistant'}
+            onClick={() => onTabChange('assistant')}
+            icon={<Sparkles className="h-3 w-3" />}
+            className="px-2.5 py-1 text-[12px]"
+          >
             助手与结构
-          </h2>
+          </PillChip>
+          <PillChip
+            active={activeTab === 'images'}
+            onClick={() => onTabChange('images')}
+            icon={<ImagePlus className="h-3 w-3" />}
+            count={articleImages.length}
+            className="px-2.5 py-1 text-[12px]"
+          >
+            AI 配图
+          </PillChip>
         </div>
+
         {article ? (
           <Badge variant="default">v{article.generation_count}</Badge>
         ) : (
@@ -103,7 +139,18 @@ export function StudioInspectorPane({
 
       {/* Scrollable Inspector Body */}
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3.5">
-        {!article ? (
+        {activeTab === 'images' ? (
+          <StudioImagePanel
+            articleId={article?.id ?? null}
+            draftTitle={draftTitle}
+            draftOutline={draftOutline}
+            imageConfig={imageConfig}
+            images={articleImages}
+            generating={isGeneratingImage}
+            onGenerateImage={onGenerateImage}
+            onInsertMarkdown={onInsertImageMarkdown}
+          />
+        ) : !article ? (
           <div className="space-y-4">
             <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5 text-[12px] font-normal leading-[1.6] text-[#72706b]">
               在左侧选好话题、结构模板与事实素材并生成初稿后，这里将提供：

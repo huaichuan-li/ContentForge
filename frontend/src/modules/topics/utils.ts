@@ -1,6 +1,211 @@
-import type { TopicBriefing, TopicStatus } from '@/shared/types';
+import type {
+  TopicBriefing,
+  TopicDimensionScores,
+  TopicStatus,
+} from '@/shared/types';
 
 export type TopicDeskFilter = 'writable' | 'starred' | 'drafted' | 'ignored' | 'all';
+
+export type TopicRecommendationSort =
+  | 'balanced'
+  | 'diversity'
+  | 'timeliness'
+  | 'relevance'
+  | 'depth'
+  | 'heat';
+
+export const TOPIC_RECOMMENDATION_LENSES: Array<{
+  value: TopicRecommendationSort;
+  label: string;
+  hint: string;
+}> = [
+  { value: 'balanced', label: '综合多维', hint: '综合热度、时效、契合度、扎实度与模板表现' },
+  { value: 'diversity', label: '多维互补', hint: '优先排开不同角度，避免选题同质化' },
+  { value: 'timeliness', label: '抢时效', hint: '按最新窗口期从高到低推荐' },
+  { value: 'relevance', label: '强契合', hint: '按本账号定位与关键词命中排序' },
+  { value: 'depth', label: '深度扎实', hint: '优先多源交叉印证的长文素材包' },
+  { value: 'heat', label: '高热度', hint: '按原始全网讨论热度排序' },
+];
+
+export interface ResolvedTopicRecommendation {
+  compositeScore: number;
+  dimension: string;
+  label: string;
+  reason: string;
+  scores: TopicDimensionScores;
+}
+
+export function resolveTopicRecommendation(
+  topic: TopicBriefing,
+): ResolvedTopicRecommendation {
+  if (
+    typeof topic.composite_score === 'number' &&
+    topic.dimension_scores &&
+    topic.recommendation_label &&
+    topic.recommendation_reason &&
+    topic.recommendation_dimension
+  ) {
+    return {
+      compositeScore: topic.composite_score,
+      dimension: topic.recommendation_dimension,
+      label: topic.recommendation_label,
+      reason: topic.recommendation_reason,
+      scores: topic.dimension_scores,
+    };
+  }
+
+  const heat = Math.max(0, Math.min(100, Math.round(topic.heat_score)));
+  const timeliness = Math.max(0, Math.min(100, Math.round(topic.timeliness_score)));
+  const relevance = Math.max(0, Math.min(100, Math.round(topic.relevance_score)));
+  const mats = topic.materials ?? [];
+  const matCount = Math.max(topic.source_count, mats.length, 1);
+  const distinctSources = new Set(
+    mats.map((m) => (m.source_name || '').trim()).filter(Boolean),
+  ).size;
+  const totalChars = mats.reduce(
+    (sum, m) => sum + (m.content || m.summary || '').length,
+    0,
+  );
+  const depth = Math.max(
+    25,
+    Math.min(
+      100,
+      Math.min(35, matCount * 12) +
+        Math.min(25, Math.max(1, distinctSources) * 12) +
+        Math.min(40, Math.round(Math.min(1800, totalChars) / 45)),
+    ),
+  );
+  const trackRecord = 65;
+  const bonus = topic.is_manual || topic.status === 'starred' ? 4 : 0;
+  const compositeScore = Math.min(
+    100,
+    Math.round(
+      0.28 * heat +
+        0.24 * timeliness +
+        0.26 * relevance +
+        0.14 * depth +
+        0.08 * trackRecord,
+    ) + bonus,
+  );
+
+  const cat = topic.recommended_template_category;
+  let dimension = 'ip_fit';
+  let label = '强契合 · IP 必写';
+  let reason = `IP 契合 ${relevance} 分 · 热度 ${heat} 分，高度贴合定位`;
+
+  if (cat === 'opinion_clash') {
+    dimension = 'debate';
+    label = '高互动 · 争议观点';
+    reason = `存在正反立场张力 · 契合 ${relevance} 分，适合引发评论讨论`;
+  } else if (cat === 'tool_review') {
+    dimension = 'practical';
+    label = '可落地 · 工具实操';
+    reason = `关联 ${matCount} 份实测素材 · 扎实度 ${depth} 分，适合高收藏教程`;
+  } else if (
+    timeliness >= 84 &&
+    (cat === 'quick_comment' || timeliness >= Math.max(relevance, depth))
+  ) {
+    dimension = 'breaking';
+    label = '抢时效 · 热点快评';
+    reason = `时效 ${timeliness} 分 · 热度 ${heat} 分，趁窗口期快速抢发`;
+  } else if (depth >= 76 && (cat === 'deep_dive' || depth >= relevance)) {
+    dimension = 'deep_value';
+    label = '高收藏 · 深度扎实';
+    reason = `${matCount} 份来源交叉印证 · 扎实度 ${depth} 分，适合深拆长文`;
+  }
+
+  return {
+    compositeScore,
+    dimension,
+    label,
+    reason,
+    scores: {
+      heat,
+      timeliness,
+      relevance,
+      depth,
+      track_record: trackRecord,
+    },
+  };
+}
+
+export function sortTopicsByLens(
+  items: TopicBriefing[],
+  lens: TopicRecommendationSort,
+): TopicBriefing[] {
+  if (lens === 'heat') {
+    return [...items].sort((a, b) => b.heat_score - a.heat_score || b.id - a.id);
+  }
+  if (lens === 'timeliness') {
+    return [...items].sort(
+      (a, b) =>
+        b.timeliness_score - a.timeliness_score ||
+        resolveTopicRecommendation(b).compositeScore -
+          resolveTopicRecommendation(a).compositeScore ||
+        b.id - a.id,
+    );
+  }
+  if (lens === 'relevance') {
+    return [...items].sort(
+      (a, b) =>
+        b.relevance_score - a.relevance_score ||
+        resolveTopicRecommendation(b).compositeScore -
+          resolveTopicRecommendation(a).compositeScore ||
+        b.id - a.id,
+    );
+  }
+  if (lens === 'depth') {
+    return [...items].sort(
+      (a, b) =>
+        resolveTopicRecommendation(b).scores.depth -
+          resolveTopicRecommendation(a).scores.depth ||
+        resolveTopicRecommendation(b).compositeScore -
+          resolveTopicRecommendation(a).compositeScore ||
+        b.id - a.id,
+    );
+  }
+  if (lens === 'balanced') {
+    return [...items].sort(
+      (a, b) =>
+        resolveTopicRecommendation(b).compositeScore -
+          resolveTopicRecommendation(a).compositeScore ||
+        b.heat_score - a.heat_score ||
+        b.id - a.id,
+    );
+  }
+
+  // diversity: interleave strongest topics across distinct editorial angles
+  const ordered = [...items].sort(
+    (a, b) =>
+      resolveTopicRecommendation(b).compositeScore -
+        resolveTopicRecommendation(a).compositeScore ||
+      b.heat_score - a.heat_score ||
+      b.id - a.id,
+  );
+  const buckets = new Map<string, TopicBriefing[]>();
+  const dimOrder: string[] = [];
+  for (const item of ordered) {
+    const dim = resolveTopicRecommendation(item).dimension;
+    if (!buckets.has(dim)) {
+      buckets.set(dim, []);
+      dimOrder.push(dim);
+    }
+    buckets.get(dim)?.push(item);
+  }
+  const result: TopicBriefing[] = [];
+  while (result.length < ordered.length) {
+    let progressed = false;
+    for (const dim of dimOrder) {
+      const nextItem = buckets.get(dim)?.shift();
+      if (nextItem) {
+        result.push(nextItem);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return result;
+}
 
 export function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '时间未知';

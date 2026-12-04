@@ -920,7 +920,8 @@ class OpenAICompatibleLLMClient(LLMClient):
         if not materials:
             return []
         system_prompt = (
-            "你是 ContentForge 图文线中台的选题策划助手。请把输入的原始素材聚类为 3-5 条今日可写话题简报。"
+            "你是 ContentForge 图文线中台的选题策划助手。请从多维度角度把输入的原始素材聚类为 4-5 条今日可写话题简报"
+            "（尽量兼顾抢时效快评、底层深度拆解、工具实测攻略与观点争鸣四类互补角度，素材较少时至少输出 3 条）。"
             "严格返回 JSON 对象：{\"clusters\": [{\"title\": str, \"one_line_summary\": str, "
             "\"why_worth_writing\": str, \"material_ids\": [int], "
             "\"recommended_category\": \"quick_comment\"|\"deep_dive\"|\"tool_review\"|\"opinion_clash\", "

@@ -8,11 +8,13 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.image_gen import get_image_config_status
 from app.core.responses import ok
 from app.modules.studio import service
 from app.modules.studio.schemas import (
     StudioArticleSaveRequest,
     StudioGenerateRequest,
+    StudioImageGenerateRequest,
     StudioRegenerateRequest,
 )
 
@@ -66,3 +68,27 @@ def export_wechat(
 ) -> dict[str, Any]:
     """Export article Markdown as WeChat Official Account inline-styled HTML and plain text."""
     return ok(service.export_article_wechat(db, article_id))
+
+
+@router.get("/image-config")
+def get_studio_image_config() -> dict[str, Any]:
+    """Return image generation mode & supported ratios/styles (never exposes API keys)."""
+    return ok(get_image_config_status())
+
+
+@router.get("/articles/{article_id}/images")
+def list_article_images(
+    article_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """List saved generated images associated with a Studio article."""
+    return ok(service.list_article_images(db, article_id))
+
+
+@router.post("/generate-image")
+async def generate_studio_image(
+    payload: StudioImageGenerateRequest,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Generate a placeholder or real AI illustration for Studio articles."""
+    return ok(await service.generate_studio_image(db, payload))

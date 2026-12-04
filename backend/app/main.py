@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import ensure_initialized
+from app.core.image_gen import get_image_config_status
 from app.core.responses import ok
 from app.modules.articles.router import router as articles_router
 from app.modules.sources.router import router as sources_router
@@ -47,12 +48,15 @@ def health_check() -> dict[str, Any]:
     """Liveness and runtime mode probe."""
     mode = settings.LLM_MODE.strip().lower()
     is_live_llm = mode in {"openai", "deepseek"}
+    image_status = get_image_config_status()
     return ok(
         {
             "status": "ok",
             "llm_mode": mode,
             "llm_model": settings.LLM_MODEL if is_live_llm else "mock",
             "llm_configured": (not is_live_llm) or bool(settings.LLM_API_KEY.strip()),
+            "image_mode": image_status["mode"],
+            "image_configured": image_status["configured"],
             "database": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgres",
             "modules": ["sources", "topics", "templates", "studio", "articles"],
         }

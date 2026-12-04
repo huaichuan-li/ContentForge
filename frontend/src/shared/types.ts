@@ -83,6 +83,14 @@ export interface FetchResult {
   materials?: Material[];
 }
 
+export interface TopicDimensionScores {
+  heat: number;
+  timeliness: number;
+  relevance: number;
+  depth: number;
+  track_record: number;
+}
+
 export interface TopicBriefing {
   id: number;
   title: string;
@@ -94,6 +102,12 @@ export interface TopicBriefing {
   relevance_score: number;
   recommended_template_id: number | null;
   recommended_template_name: string | null;
+  recommended_template_category?: TemplateCategory | null;
+  composite_score?: number;
+  recommendation_dimension?: string;
+  recommendation_label?: string;
+  recommendation_reason?: string;
+  dimension_scores?: TopicDimensionScores;
   status: TopicStatus;
   is_manual: boolean;
   merged_from_ids: number[];
@@ -234,6 +248,33 @@ export interface WeeklyTargetSetting {
   published_count: number;
   min: number;
   max: number;
+}
+
+export interface StudioImageConfig {
+  mode: 'placeholder' | 'openai_compatible';
+  configured: boolean;
+  model: string;
+  supported_ratios: Array<{ value: string; label: string }>;
+  supported_styles: Array<{ value: string; label: string }>;
+}
+
+export interface StudioGeneratedImage {
+  id: string;
+  article_id?: number | null;
+  provider: string;
+  is_placeholder: boolean;
+  image_url: string;
+  prompt: string;
+  revised_prompt: string;
+  style: string;
+  aspect_ratio: string;
+  usage: string;
+  width: number;
+  height: number;
+  alt_text: string;
+  markdown_snippet: string;
+  notice?: string | null;
+  created_at: string;
 }
 
 export interface WeeklyReviewGroup {

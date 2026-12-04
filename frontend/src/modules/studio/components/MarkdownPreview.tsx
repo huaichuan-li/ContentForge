@@ -115,10 +115,18 @@ function renderInlineNodes(
 type BlockItem =
   | { type: 'h1' | 'h2' | 'h3'; text: string }
   | { type: 'hr' }
+  | { type: 'image'; alt: string; url: string }
   | { type: 'blockquote'; lines: string[] }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
   | { type: 'p'; text: string };
+
+function isSafeMarkdownImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(
+    trimmed,
+  );
+}
 
 function parseBlocks(markdown: string): BlockItem[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
@@ -161,6 +169,17 @@ function parseBlocks(markdown: string): BlockItem[] {
         i += 1;
       }
       blocks.push({ type: 'blockquote', lines: quoteLines });
+      continue;
+    }
+
+    const imageMatch = trimmed.match(/^!\[([^\]]*)\]\((\S+)\)$/);
+    if (imageMatch) {
+      const alt = imageMatch[1].trim();
+      const url = imageMatch[2].trim();
+      if (isSafeMarkdownImageUrl(url)) {
+        blocks.push({ type: 'image', alt, url });
+      }
+      i += 1;
       continue;
     }
 
@@ -281,6 +300,23 @@ export function MarkdownPreview({
             );
           case 'hr':
             return <hr key={key} className="my-4 border-[#e5e3de]" />;
+          case 'image':
+            return (
+              <figure key={key} className="my-4 space-y-2">
+                <div className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5">
+                  <img
+                    src={block.url}
+                    alt={block.alt || '文章配图'}
+                    className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain"
+                  />
+                </div>
+                {block.alt ? (
+                  <figcaption className="text-center text-[12px] font-normal text-[#92918b]">
+                    {block.alt}
+                  </figcaption>
+                ) : null}
+              </figure>
+            );
           case 'blockquote':
             return (
               <blockquote

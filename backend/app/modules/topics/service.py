@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.llm import get_llm_client
 from app.core.models import (
+    Article,
     Material,
     Source,
     Template,
@@ -23,8 +24,10 @@ from app.core.models import (
     today_str,
     utcnow,
 )
-from app.core.responses import TemplateStatus, TopicStatus
+from app.core.responses import ArticleStatus, SelfRating, TemplateStatus, TopicStatus
 from app.modules.topics.schemas import ManualTopicCreate, TopicMergeRequest, TopicUpdate
+
+VALID_TOPIC_SORTS = {"heat", "balanced", "timeliness", "relevance", "depth", "diversity"}
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -70,6 +73,145 @@ def _serialize_material(material: Material) -> dict[str, Any]:
     }
 
 
+def _compute_depth_score(linked_mats: list[dict[str, Any]], source_count: int) -> int:
+    """Compute material substantiveness & cross-verification depth score (0..100)."""
+    effective_count = max(source_count, len(linked_mats), 1)
+    distinct_sources = len(
+        {
+            str(m.get("source_name") or "").strip()
+            for m in linked_mats
+            if str(m.get("source_name") or "").strip()
+        }
+    )
+    total_chars = sum(
+        len(str(m.get("content") or m.get("summary") or "")) for m in linked_mats
+    )
+
+    count_score = min(35, effective_count * 12)
+    diversity_score = min(25, max(1, distinct_sources) * 12)
+    richness_score = min(40, round(min(1800, total_chars) / 45.0))
+    return max(25, min(100, count_score + diversity_score + richness_score))
+
+
+def _build_template_track_record_map(db: Session) -> dict[int, int]:
+    """Derive 0..100 historical quality signal per template from published articles."""
+    rows = db.execute(
+        select(Article.template_id, Article.self_rating).where(
+            Article.status == ArticleStatus.PUBLISHED.value,
+            Article.template_id.is_not(None),
+        )
+    ).all()
+
+    scores: dict[int, int] = {}
+    for tpl_id, rating in rows:
+        if tpl_id is None:
+            continue
+        current = scores.get(int(tpl_id), 65)
+        if rating == SelfRating.GOOD.value:
+            current += 10
+        elif rating == SelfRating.POOR.value:
+            current -= 8
+        scores[int(tpl_id)] = max(35, min(98, current))
+    return scores
+
+
+def _evaluate_topic_recommendation(
+    topic: TopicBriefing,
+    linked_mats: list[dict[str, Any]],
+    template_category: str | None,
+    track_record: int,
+) -> dict[str, Any]:
+    """Evaluate multi-dimensional recommendation scores, angle badge, and human rationale."""
+    heat = max(0, min(100, int(topic.heat_score)))
+    timeliness = max(0, min(100, int(topic.timeliness_score)))
+    relevance = max(0, min(100, int(topic.relevance_score)))
+    depth = _compute_depth_score(linked_mats, max(topic.source_count, len(linked_mats)))
+    track = max(35, min(98, int(track_record)))
+
+    priority_bonus = 4 if (topic.is_manual or topic.status == TopicStatus.STARRED.value) else 0
+    composite_score = min(
+        100,
+        round(
+            0.28 * heat
+            + 0.24 * timeliness
+            + 0.26 * relevance
+            + 0.14 * depth
+            + 0.08 * track
+        )
+        + priority_bonus,
+    )
+
+    mat_count = max(topic.source_count, len(linked_mats), 1)
+    if template_category == "opinion_clash":
+        dim = "debate"
+        label = "高互动 · 争议观点"
+        reason = f"存在正反立场张力 · 契合 {relevance} 分，适合引发评论讨论"
+    elif template_category == "tool_review":
+        dim = "practical"
+        label = "可落地 · 工具实操"
+        reason = f"关联 {mat_count} 份实测素材 · 扎实度 {depth} 分，适合高收藏教程"
+    elif timeliness >= 84 and (
+        template_category == "quick_comment" or timeliness >= max(relevance, depth)
+    ):
+        dim = "breaking"
+        label = "抢时效 · 热点快评"
+        reason = f"时效 {timeliness} 分 · 热度 {heat} 分，趁窗口期快速抢发"
+    elif depth >= 76 and (template_category == "deep_dive" or depth >= relevance):
+        dim = "deep_value"
+        label = "高收藏 · 深度扎实"
+        reason = f"{mat_count} 份来源交叉印证 · 扎实度 {depth} 分，适合深拆长文"
+    else:
+        dim = "ip_fit"
+        label = "强契合 · IP 必写"
+        reason = (
+            f"IP 契合 {relevance} 分 · 模板历史表现 {track} 分，主线命中率高"
+            if track >= 72
+            else f"IP 契合 {relevance} 分 · 热度 {heat} 分，高度贴合定位"
+        )
+
+    return {
+        "composite_score": composite_score,
+        "recommendation_dimension": dim,
+        "recommendation_label": label,
+        "recommendation_reason": reason,
+        "dimension_scores": {
+            "heat": heat,
+            "timeliness": timeliness,
+            "relevance": relevance,
+            "depth": depth,
+            "track_record": track,
+        },
+    }
+
+
+def _apply_diversity_sort(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Round-robin pick strongest candidates across complementary angles first."""
+    ordered = sorted(
+        items,
+        key=lambda x: (-int(x.get("composite_score", 0)), -int(x.get("heat_score", 0)), -int(x.get("id", 0))),
+    )
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    dim_order: list[str] = []
+    for item in ordered:
+        dim = str(item.get("recommendation_dimension") or "ip_fit")
+        if dim not in buckets:
+            buckets[dim] = []
+            dim_order.append(dim)
+        buckets[dim].append(item)
+
+    result: list[dict[str, Any]] = []
+    while len(result) < len(ordered):
+        progressed = False
+        for dim in dim_order:
+            bucket = buckets[dim]
+            if bucket:
+                result.append(bucket.pop(0))
+                progressed = True
+        if not progressed:
+            break
+    return result
+
+
 def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, Any]]:
     if not topics:
         return []
@@ -77,10 +219,12 @@ def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, A
     topic_ids = [t.id for t in topics]
     template_ids = {t.recommended_template_id for t in topics if t.recommended_template_id}
 
-    template_name_map: dict[int, str] = {}
+    template_map: dict[int, Template] = {}
     if template_ids:
         templates = db.scalars(select(Template).where(Template.id.in_(template_ids))).all()
-        template_name_map = {tpl.id: tpl.name for tpl in templates}
+        template_map = {tpl.id: tpl for tpl in templates}
+
+    track_record_map = _build_template_track_record_map(db)
 
     links = db.scalars(
         select(TopicMaterialLink)
@@ -107,6 +251,18 @@ def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, A
     enriched: list[dict[str, Any]] = []
     for topic in topics:
         linked_mats = materials_by_topic.get(topic.id, [])
+        tpl = template_map.get(topic.recommended_template_id) if topic.recommended_template_id else None
+        track_record = (
+            track_record_map.get(topic.recommended_template_id, 65)
+            if topic.recommended_template_id
+            else 65
+        )
+        rec = _evaluate_topic_recommendation(
+            topic,
+            linked_mats,
+            tpl.category if tpl else None,
+            track_record,
+        )
         enriched.append(
             {
                 "id": topic.id,
@@ -118,11 +274,13 @@ def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, A
                 "timeliness_score": topic.timeliness_score,
                 "relevance_score": topic.relevance_score,
                 "recommended_template_id": topic.recommended_template_id,
-                "recommended_template_name": (
-                    template_name_map.get(topic.recommended_template_id)
-                    if topic.recommended_template_id
-                    else None
-                ),
+                "recommended_template_name": tpl.name if tpl else None,
+                "recommended_template_category": tpl.category if tpl else None,
+                "composite_score": rec["composite_score"],
+                "recommendation_dimension": rec["recommendation_dimension"],
+                "recommendation_label": rec["recommendation_label"],
+                "recommendation_reason": rec["recommendation_reason"],
+                "dimension_scores": rec["dimension_scores"],
                 "status": topic.status,
                 "is_manual": topic.is_manual,
                 "merged_from_ids": list(topic.merged_from_ids or []),
@@ -139,7 +297,12 @@ def list_topics(
     db: Session,
     status: str | None = None,
     briefing_date: str | None = None,
+    sort_by: str | None = None,
 ) -> list[dict[str, Any]]:
+    normalized_sort = (sort_by or "heat").strip().lower()
+    if normalized_sort not in VALID_TOPIC_SORTS:
+        raise HTTPException(status_code=400, detail=f"无效的选题排序维度: {sort_by}")
+
     stmt = select(TopicBriefing)
     if status and status.strip() and status.strip().lower() != "all":
         normalized_status = status.strip()
@@ -152,7 +315,43 @@ def list_topics(
 
     stmt = stmt.order_by(TopicBriefing.heat_score.desc(), TopicBriefing.id.desc())
     topics = list(db.scalars(stmt).all())
-    return _enrich_topics(db, topics)
+    enriched = _enrich_topics(db, topics)
+
+    if normalized_sort == "heat":
+        return enriched
+    if normalized_sort == "balanced":
+        return sorted(
+            enriched,
+            key=lambda x: (-int(x["composite_score"]), -int(x["heat_score"]), -int(x["id"])),
+        )
+    if normalized_sort == "timeliness":
+        return sorted(
+            enriched,
+            key=lambda x: (
+                -int(x["timeliness_score"]),
+                -int(x["composite_score"]),
+                -int(x["id"]),
+            ),
+        )
+    if normalized_sort == "relevance":
+        return sorted(
+            enriched,
+            key=lambda x: (
+                -int(x["relevance_score"]),
+                -int(x["composite_score"]),
+                -int(x["id"]),
+            ),
+        )
+    if normalized_sort == "depth":
+        return sorted(
+            enriched,
+            key=lambda x: (
+                -int(x["dimension_scores"]["depth"]),
+                -int(x["composite_score"]),
+                -int(x["id"]),
+            ),
+        )
+    return _apply_diversity_sort(enriched)
 
 
 def get_topic(db: Session, topic_id: int) -> dict[str, Any]:

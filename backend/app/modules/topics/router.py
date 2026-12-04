@@ -21,9 +21,10 @@ def list_topics(
     db: DbSession,
     status: Annotated[str | None, Query()] = None,
     date: Annotated[str | None, Query()] = None,
+    sort_by: Annotated[str | None, Query()] = None,
 ) -> dict[str, Any]:
-    """List daily topic briefings ordered by heat_score desc, id desc."""
-    return ok(service.list_topics(db, status=status, briefing_date=date))
+    """List daily topic briefings ordered by heat or multi-dimensional recommendation lens."""
+    return ok(service.list_topics(db, status=status, briefing_date=date, sort_by=sort_by))
 
 
 @router.post("/cluster")

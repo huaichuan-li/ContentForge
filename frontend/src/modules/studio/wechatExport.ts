@@ -9,6 +9,13 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function isSafeWechatImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(
+    trimmed,
+  );
+}
+
 function renderInlineWechatHtml(text: string): string {
   let out = escapeHtml(text);
   // Inline code
@@ -130,6 +137,22 @@ export function convertMarkdownToWechatHtml(
       htmlParts.push(
         `<blockquote style="margin:14px 0;padding:12px 14px;background:#f8fafc;border-left:3px solid #6366f1;color:#475569;font-size:14px;line-height:1.75;border-radius:0 6px 6px 0;">${renderInlineWechatHtml(trimmed.slice(2))}</blockquote>`,
       );
+      continue;
+    }
+
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\((\S+)\)$/);
+    if (imgMatch) {
+      closeLists();
+      const imgAlt = imgMatch[1].trim();
+      const imgUrl = imgMatch[2].trim();
+      if (isSafeWechatImageUrl(imgUrl)) {
+        const captionHtml = imgAlt
+          ? `<figcaption style="margin-top:8px;font-size:12px;color:#72706b;">${escapeHtml(imgAlt)}</figcaption>`
+          : '';
+        htmlParts.push(
+          `<figure style="margin:20px 0;text-align:center;"><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(imgAlt || '文章配图')}" style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" />${captionHtml}</figure>`,
+        );
+      }
       continue;
     }
 

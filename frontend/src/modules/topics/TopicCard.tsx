@@ -15,7 +15,11 @@ import { Badge, Button, Card } from '@/shared/components/ui';
 import type { TopicBriefing, TopicStatus } from '@/shared/types';
 import { TOPIC_STATUS_LABELS } from '@/shared/types';
 import type { TopicUpdatePayload } from './api';
-import { extractHost, formatShortDateTime } from './utils';
+import {
+  extractHost,
+  formatShortDateTime,
+  resolveTopicRecommendation,
+} from './utils';
 
 interface TopicCardProps {
   topic: TopicBriefing;
@@ -50,6 +54,7 @@ export function TopicCard({
   const isStarred = topic.status === 'starred';
   const isIgnored = topic.status === 'ignored';
   const sourceListCount = Math.max(topic.source_count, topic.materials.length);
+  const rec = resolveTopicRecommendation(topic);
 
   const handleStartEdit = () => {
     setDraftTitle(topic.title);
@@ -118,11 +123,15 @@ export function TopicCard({
               ) : null}
 
               {isTopRecommended ? (
-                <Badge variant="teal">推荐</Badge>
-              ) : topic.is_manual ? (
+                <Badge variant="teal">综合推荐 · {rec.label}</Badge>
+              ) : (
+                <Badge variant="default">{rec.label}</Badge>
+              )}
+
+              {topic.is_manual ? (
                 <Badge variant="teal">插队</Badge>
               ) : topic.status !== 'pending' ? (
-                <Badge variant="slate">{TOPIC_STATUS_LABELS[topic.status]}</Badge>
+                <Badge variant="default">{TOPIC_STATUS_LABELS[topic.status]}</Badge>
               ) : null}
 
               {topic.recommended_template_name ? (
@@ -138,8 +147,8 @@ export function TopicCard({
               ) : null}
             </div>
 
-            <span className="text-[12px] tabular-nums text-[#92918b]">
-              热度 {Math.round(topic.heat_score)} · 相关 {Math.round(topic.relevance_score)}
+            <span className="text-[11px] tabular-nums text-[#92918b]">
+              综合 {rec.compositeScore} · 热度 {rec.scores.heat} · 时效 {rec.scores.timeliness} · 契合 {rec.scores.relevance} · 扎实 {rec.scores.depth}
             </span>
           </div>
 
@@ -209,6 +218,10 @@ export function TopicCard({
                   为什么值得写：{topic.why_worth_writing}
                 </p>
               ) : null}
+
+              <p className="text-[11px] font-normal leading-[1.45] text-[#92918b]">
+                推荐依据：{rec.reason}
+              </p>
             </div>
           )}
 

@@ -50,7 +50,11 @@ import {
   getDeskFilterOptions,
   isWritableStatus,
   matchesDeskFilter,
+  resolveTopicRecommendation,
+  sortTopicsByLens,
+  TOPIC_RECOMMENDATION_LENSES,
   type TopicDeskFilter,
+  type TopicRecommendationSort,
 } from './utils';
 
 interface FeedbackState {
@@ -68,6 +72,7 @@ export function TopicsPage() {
   const [activeTemplates, setActiveTemplates] = useState<Template[]>([]);
   const [latestDraft, setLatestDraft] = useState<Article | null>(null);
   const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
+  const [sortLens, setSortLens] = useState<TopicRecommendationSort>('balanced');
   const [loading, setLoading] = useState(true);
   const [isMockMode, setIsMockMode] = useState(false);
 
@@ -97,7 +102,7 @@ export function TopicsPage() {
     setLoading(true);
     try {
       const [topicsRes, templatesRes, draftRes] = await Promise.all([
-        listTopics(),
+        listTopics({ sortBy: sortLens }),
         listActiveTemplates(),
         fetchLatestDraft(),
       ]);
@@ -116,7 +121,7 @@ export function TopicsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sortLens]);
 
   useEffect(() => {
     void loadAll();
@@ -148,21 +153,31 @@ export function TopicsPage() {
   }, [topics]);
 
   const filteredTopics = useMemo(() => {
-    return topics
-      .filter((item) => matchesDeskFilter(item, deskFilter))
-      .sort((a, b) => {
-        if (a.status === 'ignored' && b.status !== 'ignored') return 1;
-        if (b.status === 'ignored' && a.status !== 'ignored') return -1;
-        return b.heat_score - a.heat_score || b.id - a.id;
-      });
-  }, [topics, deskFilter]);
+    const matched = topics.filter((item) => matchesDeskFilter(item, deskFilter));
+    const active = matched.filter((item) => item.status !== 'ignored');
+    const ignored = matched.filter((item) => item.status === 'ignored');
+    return [...sortTopicsByLens(active, sortLens), ...sortTopicsByLens(ignored, sortLens)];
+  }, [topics, deskFilter, sortLens]);
 
   const topRecommendedId = useMemo(() => {
-    const activeCandidates = topics
-      .filter((item) => isWritableStatus(item.status))
-      .sort((a, b) => b.heat_score - a.heat_score || b.id - a.id);
-    return activeCandidates[0]?.id ?? null;
-  }, [topics]);
+    const writableCandidates = sortTopicsByLens(
+      topics.filter((item) => isWritableStatus(item.status)),
+      sortLens,
+    );
+    return writableCandidates[0]?.id ?? null;
+  }, [topics, sortLens]);
+
+  const activeLensMeta = useMemo(
+    () =>
+      TOPIC_RECOMMENDATION_LENSES.find((lens) => lens.value === sortLens) ??
+      TOPIC_RECOMMENDATION_LENSES[0],
+    [sortLens],
+  );
+
+  const topSpotlightTopic = useMemo(() => {
+    if (!topRecommendedId) return null;
+    return topics.find((t) => t.id === topRecommendedId) ?? null;
+  }, [topics, topRecommendedId]);
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
@@ -495,6 +510,31 @@ export function TopicsPage() {
               {mergeMode ? '退出合并' : '合并选题'}
             </Button>
           </div>
+        </div>
+
+        {/* 多维度推荐视角切换条 */}
+        <div className="flex flex-col gap-2 rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[12px] font-normal text-[#72706b]">
+              推荐视角
+            </span>
+            {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
+              <PillChip
+                key={lens.value}
+                active={sortLens === lens.value}
+                onClick={() => setSortLens(lens.value)}
+                className="px-2.5 py-1 text-[12px]"
+              >
+                {lens.label}
+              </PillChip>
+            ))}
+          </div>
+
+          <span className="text-[11px] font-normal text-[#92918b]">
+            {topSpotlightTopic
+              ? `当前首推 ${resolveTopicRecommendation(topSpotlightTopic).compositeScore} 分 · ${activeLensMeta.hint}`
+              : activeLensMeta.hint}
+          </span>
         </div>
 
         {/* 合并模式浮动提示条（仅开启合并模式时出现） */}

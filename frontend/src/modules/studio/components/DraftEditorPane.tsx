@@ -28,6 +28,7 @@ interface DraftEditorPaneProps {
   isGenerating: boolean;
   onTitleChange: (next: string) => void;
   onMarkdownChange: (next: string) => void;
+  onCursorChange?: (cursorPos: number) => void;
   onCitationClick: (refIndex: number) => void;
   onGenerateFirstDraft: () => void;
   onToggleFocusMode: () => void;
@@ -43,6 +44,7 @@ export function DraftEditorPane({
   isGenerating,
   onTitleChange,
   onMarkdownChange,
+  onCursorChange,
   onCitationClick,
   onGenerateFirstDraft,
   onToggleFocusMode,
@@ -214,7 +216,19 @@ export function DraftEditorPane({
             />
             <textarea
               value={draftMarkdown}
-              onChange={(e) => onMarkdownChange(e.target.value)}
+              onChange={(e) => {
+                onMarkdownChange(e.target.value);
+                onCursorChange?.(e.currentTarget.selectionStart ?? e.target.value.length);
+              }}
+              onSelect={(e) =>
+                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+              }
+              onClick={(e) =>
+                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+              }
+              onKeyUp={(e) =>
+                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+              }
               placeholder="在此专注撰写与精修长文正文..."
               aria-label="正文 Markdown 编辑器"
               className="mt-4 min-h-[480px] flex-1 w-full resize-none bg-transparent pb-12 text-[15px] font-normal leading-[1.85] text-[#27251e] placeholder:text-[#92918b] focus:outline-none"
@@ -244,7 +258,19 @@ export function DraftEditorPane({
               </div>
               <textarea
                 value={draftMarkdown}
-                onChange={(e) => onMarkdownChange(e.target.value)}
+                onChange={(e) => {
+                  onMarkdownChange(e.target.value);
+                  onCursorChange?.(e.currentTarget.selectionStart ?? e.target.value.length);
+                }}
+                onSelect={(e) =>
+                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+                }
+                onClick={(e) =>
+                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+                }
+                onKeyUp={(e) =>
+                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
+                }
                 placeholder="在此精修正文 Markdown..."
                 aria-label="正文 Markdown 编辑器"
                 className="min-h-[340px] flex-1 w-full resize-none overflow-y-auto bg-transparent px-5 py-4 font-mono text-[14px] font-normal leading-[1.75] text-[#27251e] placeholder:text-[#92918b] focus:outline-none"

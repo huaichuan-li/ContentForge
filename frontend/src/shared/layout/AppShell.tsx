@@ -78,6 +78,33 @@ function getFallbackArticles(): ArticleListResult {
   };
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'contentforge:sidebar_collapsed';
+
+function readCachedSidebarCollapsed(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeCachedSidebarCollapsed(collapsed: boolean): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      SIDEBAR_COLLAPSED_STORAGE_KEY,
+      collapsed ? '1' : '0'
+    );
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
 export interface AppShellProps {
   children: ReactNode;
 }
@@ -88,7 +115,9 @@ export function AppShell({ children }: AppShellProps) {
   const isStudioFocus =
     isStudio && new URLSearchParams(location.search).get('focus') === '1';
 
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => isStudio);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(
+    readCachedSidebarCollapsed
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState<HealthState>({
     checking: true,
@@ -108,9 +137,10 @@ export function AppShell({ children }: AppShellProps) {
   const [savingTarget, setSavingTarget] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setRailCollapsed(isStudio);
-  }, [isStudio]);
+  const toggleRailCollapsed = useCallback((nextCollapsed: boolean) => {
+    setRailCollapsed(nextCollapsed);
+    writeCachedSidebarCollapsed(nextCollapsed);
+  }, []);
 
   const refreshHealth = useCallback(async () => {
     setHealth((prev) => ({ ...prev, checking: true }));
@@ -357,17 +387,15 @@ export function AppShell({ children }: AppShellProps) {
           </span>
         </Link>
         <div className="flex items-center gap-1">
-          {isStudio && (
-            <button
-              type="button"
-              onClick={() => setRailCollapsed(true)}
-              title="收起侧边导航栏"
-              aria-label="收起侧边导航栏"
-              className="hidden rounded-[6px] p-1.5 text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] lg:inline-flex"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => toggleRailCollapsed(true)}
+            title="收起侧边导航栏"
+            aria-label="收起侧边导航栏"
+            className="hidden rounded-[6px] p-1.5 text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] lg:inline-flex"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
@@ -586,7 +614,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <button
         type="button"
-        onClick={() => setRailCollapsed(false)}
+        onClick={() => toggleRailCollapsed(false)}
         title="展开导航栏"
         aria-label="展开导航栏"
         className="mt-2 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#72706b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e]"
@@ -604,7 +632,7 @@ export function AppShell({ children }: AppShellProps) {
         <button
           type="button"
           onClick={() => {
-            setRailCollapsed(false);
+            toggleRailCollapsed(false);
             openTargetEditor();
           }}
           title={`本周已发 ${weeklyGoal.published} / ${weeklyGoal.target} 篇（点击展开修改目标）`}
@@ -690,7 +718,7 @@ export function AppShell({ children }: AppShellProps) {
       {/* Main Content Canvas */}
       <main
         className={[
-          'bg-[#faf8f5]',
+          'bg-[#faf8f5] transition-[padding] duration-150',
           isStudio
             ? 'flex min-h-[calc(100vh-3.5rem)] flex-col lg:h-screen lg:min-h-0 lg:overflow-hidden'
             : 'min-h-screen',

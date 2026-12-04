@@ -11,11 +11,68 @@ import type {
   CitationItem,
   Material,
   StudioContext,
+  StudioGeneratedImage,
+  StudioImageConfig,
   Template,
   TopicBriefing,
   WeChatExportResult,
 } from '@/shared/types';
 import { convertMarkdownToWechatHtml } from './wechatExport';
+
+export interface GenerateImagePayload {
+  article_id?: number | null;
+  prompt: string;
+  style: string;
+  aspect_ratio: string;
+  usage: string;
+  alt_text: string;
+}
+
+const DEFAULT_IMAGE_CONFIG: StudioImageConfig = {
+  mode: 'placeholder',
+  configured: false,
+  model: '',
+  supported_ratios: [
+    { value: '2.35:1', label: '2.35:1 公众号封面' },
+    { value: '16:9', label: '16:9 横版插图' },
+    { value: '4:3', label: '4:3 卡片配图' },
+    { value: '1:1', label: '1:1 方形配图' },
+  ],
+  supported_styles: [
+    { value: 'editorial_minimal', label: '编辑极简' },
+    { value: 'tech_diagram', label: '信息概念图' },
+    { value: 'warm_illustration', label: '暖调插画' },
+    { value: 'photo_clean', label: '质感摄影' },
+  ],
+};
+
+function buildOfflinePlaceholderSvg(
+  prompt: string,
+  ratio: string,
+  styleLabel: string,
+): { url: string; width: number; height: number } {
+  const dims: Record<string, { w: number; h: number }> = {
+    '2.35:1': { w: 1200, h: 510 },
+    '16:9': { w: 1280, h: 720 },
+    '4:3': { w: 1024, h: 768 },
+    '1:1': { w: 1024, h: 1024 },
+  };
+  const { w, h } = dims[ratio] ?? { w: 1280, h: 720 };
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const title = esc(prompt.trim().slice(0, 34) || 'AI 配图概念预览');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#f4f1ea"/><rect x="24" y="24" width="${w - 48}" height="${h - 48}" rx="18" fill="#fdfbfa" stroke="#d1d1cd" stroke-width="2"/><text x="60" y="72" fill="#016a71" font-family="system-ui,sans-serif" font-size="18" font-weight="500">AI 生图占位预览 · 接入生图 API 后自动出图</text><text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#27251e" font-family="system-ui,sans-serif" font-size="28" font-weight="500">${title}</text><text x="60" y="${h - 52}" fill="#92918b" font-family="system-ui,sans-serif" font-size="18">${esc(ratio)} · ${esc(styleLabel)}</text></svg>`;
+  const bytes = new TextEncoder().encode(svg);
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return { url: `data:image/svg+xml;base64,${btoa(binary)}`, width: w, height: h };
+}
 
 export interface GenerateDraftPayload {
   topic_id: number;
@@ -354,6 +411,70 @@ export async function exportStudioArticleWechat(
       ),
     {
       method: 'POST',
+    },
+  );
+}
+
+export async function fetchStudioImageConfig(): Promise<{
+  data: StudioImageConfig;
+  fromMock: boolean;
+}> {
+  return apiRequestWithFallback<StudioImageConfig>(
+    '/studio/image-config',
+    () => DEFAULT_IMAGE_CONFIG,
+  );
+}
+
+export async function fetchStudioArticleImages(articleId: number): Promise<{
+  data: StudioGeneratedImage[];
+  fromMock: boolean;
+}> {
+  return apiRequestWithFallback<StudioGeneratedImage[]>(
+    `/studio/articles/${articleId}/images`,
+    () => [],
+  );
+}
+
+export async function generateStudioImage(
+  payload: GenerateImagePayload,
+): Promise<{ data: StudioGeneratedImage; fromMock: boolean }> {
+  const styleLabel =
+    DEFAULT_IMAGE_CONFIG.supported_styles.find((s) => s.value === payload.style)
+      ?.label ?? '编辑极简';
+  return apiRequestWithFallback<StudioGeneratedImage>(
+    '/studio/generate-image',
+    () => {
+      const svg = buildOfflinePlaceholderSvg(
+        payload.prompt,
+        payload.aspect_ratio,
+        styleLabel,
+      );
+      const safeAlt = (payload.alt_text || payload.prompt)
+        .trim()
+        .slice(0, 60)
+        .replace(/[[\]]/g, '');
+      return {
+        id: `img_mock_${Date.now()}`,
+        article_id: payload.article_id ?? null,
+        provider: 'placeholder',
+        is_placeholder: true,
+        image_url: svg.url,
+        prompt: payload.prompt.trim(),
+        revised_prompt: payload.prompt.trim(),
+        style: payload.style,
+        aspect_ratio: payload.aspect_ratio,
+        usage: payload.usage,
+        width: svg.width,
+        height: svg.height,
+        alt_text: safeAlt || '文章配图',
+        markdown_snippet: `![${safeAlt || '文章配图'}](${svg.url})`,
+        notice: '当前处于生图 API 预留占位模式；后续配置专门生图接口后即可直接出图。',
+        created_at: new Date().toISOString(),
+      };
+    },
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
   );
 }

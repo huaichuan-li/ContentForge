@@ -14,7 +14,13 @@ import type {
   TopicBriefing,
   TopicStatus,
 } from '@/shared/types';
-import { detectUrlInInput, extractIdeaTitle } from './utils';
+import {
+  detectUrlInInput,
+  extractIdeaTitle,
+  resolveTopicRecommendation,
+  sortTopicsByLens,
+  type TopicRecommendationSort,
+} from './utils';
 import { readCachedWeeklyTarget } from '@/shared/weeklyTarget';
 
 export interface ApiResult<T> {
@@ -55,13 +61,31 @@ export interface SyncClusterResult {
 
 let mockTopicsStore: TopicBriefing[] | null = null;
 
+function enrichMockTopic(topic: TopicBriefing): TopicBriefing {
+  const matchedTpl = MOCK_TEMPLATES.find(
+    (tpl) => tpl.id === topic.recommended_template_id,
+  );
+  const withTpl: TopicBriefing = {
+    ...topic,
+    recommended_template_category:
+      topic.recommended_template_category ?? matchedTpl?.category ?? null,
+    merged_from_ids: [...topic.merged_from_ids],
+    materials: topic.materials.map((mat) => ({ ...mat, tags: [...mat.tags] })),
+  };
+  const rec = resolveTopicRecommendation(withTpl);
+  return {
+    ...withTpl,
+    composite_score: withTpl.composite_score ?? rec.compositeScore,
+    recommendation_dimension: withTpl.recommendation_dimension ?? rec.dimension,
+    recommendation_label: withTpl.recommendation_label ?? rec.label,
+    recommendation_reason: withTpl.recommendation_reason ?? rec.reason,
+    dimension_scores: withTpl.dimension_scores ?? rec.scores,
+  };
+}
+
 function getMockTopics(): TopicBriefing[] {
   if (!mockTopicsStore) {
-    mockTopicsStore = MOCK_TOPICS.map((item) => ({
-      ...item,
-      merged_from_ids: [...item.merged_from_ids],
-      materials: item.materials.map((mat) => ({ ...mat, tags: [...mat.tags] })),
-    }));
+    mockTopicsStore = MOCK_TOPICS.map(enrichMockTopic);
   }
   return mockTopicsStore;
 }
@@ -73,6 +97,7 @@ function nextTopicId(items: ReadonlyArray<TopicBriefing>): number {
 export async function listTopics(params?: {
   status?: TopicStatus | 'all';
   date?: string;
+  sortBy?: TopicRecommendationSort;
 }): Promise<ApiResult<TopicBriefing[]>> {
   const search = new URLSearchParams();
   if (params?.status && params.status !== 'all') {
@@ -80,6 +105,9 @@ export async function listTopics(params?: {
   }
   if (params?.date) {
     search.set('date', params.date);
+  }
+  if (params?.sortBy) {
+    search.set('sort_by', params.sortBy);
   }
   const queryStr = search.toString();
   const path = queryStr ? `/topics?${queryStr}` : '/topics';
@@ -94,7 +122,7 @@ export async function listTopics(params?: {
       }
       return true;
     });
-    return [...list].sort((a, b) => b.heat_score - a.heat_score || b.id - a.id);
+    return sortTopicsByLens(list, params?.sortBy ?? 'heat');
   });
 }
 

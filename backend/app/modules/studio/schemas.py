@@ -54,3 +54,19 @@ class StudioArticleSaveRequest(BaseModel):
         if not cleaned:
             raise ValueError("稿件标题不能为空")
         return cleaned
+
+
+class StudioImageGenerateRequest(BaseModel):
+    """Generate a cover or inline illustration for an article."""
+
+    article_id: int | None = Field(default=None, ge=1)
+    prompt: str = Field(..., min_length=2, max_length=1200)
+    style: str = Field(default="editorial_minimal", max_length=64)
+    aspect_ratio: str = Field(default="16:9", max_length=32)
+    usage: str = Field(default="inline", max_length=32)
+    alt_text: str = Field(default="", max_length=120)
+
+    @field_validator("prompt", "style", "aspect_ratio", "usage", "alt_text")
+    @classmethod
+    def strip_image_fields(cls, v: str) -> str:
+        return v.strip()

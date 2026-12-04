@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gpt-4o-mini"
     LLM_TIMEOUT_SECONDS: float = 120.0
     LLM_FALLBACK_TO_MOCK: bool = False
+    IMAGE_MODE: str = "placeholder"  # "placeholder" | "openai_compatible"
+    IMAGE_API_KEY: str = ""
+    IMAGE_BASE_URL: str = ""
+    IMAGE_MODEL: str = ""
+    IMAGE_TIMEOUT_SECONDS: float = 90.0
     AUTO_SEED: bool = True
     CRON_SECRET: str = ""
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [

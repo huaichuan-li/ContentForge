@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileSearch,
+  ImagePlus,
   Loader2,
   Maximize2,
   Minimize2,
@@ -28,19 +29,26 @@ import {
   type Article,
   type ArticleStatus,
   type Material,
+  type StudioGeneratedImage,
+  type StudioImageConfig,
   type Template,
   type TopicBriefing,
 } from '@/shared/types';
 import {
   exportStudioArticleWechat,
+  fetchStudioArticleImages,
   fetchStudioContext,
+  fetchStudioImageConfig,
   fetchTopicsForStudio,
   generateStudioDraft,
+  generateStudioImage,
   regenerateStudioArticle,
   saveStudioArticle,
+  type GenerateImagePayload,
 } from './api';
 import { DraftEditorPane } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
+import { StudioImagePanel } from './components/StudioImagePanel';
 import { StudioInspectorPane } from './components/StudioInspectorPane';
 import {
   copyWechatRichText,
@@ -104,11 +112,20 @@ export function StudioPage() {
   const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
   const [leftTab, setLeftTab] = useState<'sources' | 'setup'>('sources');
+  const [rightTab, setRightTab] = useState<'assistant' | 'images'>('assistant');
   const [mobilePane, setMobilePane] = useState<'left' | 'center' | 'right'>(
     'center',
   );
   const [focusSourceDrawerOpen, setFocusSourceDrawerOpen] =
     useState<boolean>(false);
+  const [focusImageDrawerOpen, setFocusImageDrawerOpen] =
+    useState<boolean>(false);
+
+  // AI Image generation state (placeholder or connected real API)
+  const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(null);
+  const [articleImages, setArticleImages] = useState<StudioGeneratedImage[]>([]);
+  const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
+  const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
 
   // Async action states
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -141,9 +158,10 @@ export function StudioPage() {
     async (opts: { topicId?: number | null; articleId?: number | null }) => {
       setLoading(true);
       try {
-        const [ctxRes, topicsRes] = await Promise.all([
+        const [ctxRes, topicsRes, imgCfgRes] = await Promise.all([
           fetchStudioContext(opts),
           fetchTopicsForStudio(),
+          fetchStudioImageConfig(),
         ]);
 
         const ctx = ctxRes.data;
@@ -158,6 +176,7 @@ export function StudioPage() {
         setSelectedMaterialIds(ctx.selected_material_ids);
         setActiveTemplates(strictlyActive);
         setRecommendedTemplateId(ctx.recommended_template_id);
+        setImageConfig(imgCfgRes.data);
 
         const defaultTplId =
           (ctx.article?.template_id &&
@@ -174,6 +193,17 @@ export function StudioPage() {
         setSelectedTemplateId(defaultTplId);
         applyArticleToEditor(ctx.article);
         setLeftTab(ctx.article ? 'sources' : 'setup');
+
+        if (ctx.article?.id && !ctxRes.fromMock) {
+          try {
+            const imgsRes = await fetchStudioArticleImages(ctx.article.id);
+            setArticleImages(imgsRes.data);
+          } catch {
+            setArticleImages([]);
+          }
+        } else {
+          setArticleImages([]);
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : '加载写作工作台上下文失败';
@@ -192,19 +222,21 @@ export function StudioPage() {
   useEffect(() => {
     if (!focusMode) {
       setFocusSourceDrawerOpen(false);
+      setFocusImageDrawerOpen(false);
     }
   }, [focusMode]);
 
   useEffect(() => {
-    if (!focusSourceDrawerOpen) return;
+    if (!focusSourceDrawerOpen && !focusImageDrawerOpen) return;
     const handleEsc = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setFocusSourceDrawerOpen(false);
+        setFocusImageDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [focusSourceDrawerOpen]);
+  }, [focusSourceDrawerOpen, focusImageDrawerOpen]);
 
   const linkedMaterialIds = useMemo(
     () => (topic?.materials ?? []).map((m) => m.id),
@@ -529,6 +561,80 @@ export function StudioPage() {
     });
   };
 
+  const handleOpenImagesPanel = () => {
+    if (focusMode) {
+      setFocusImageDrawerOpen(true);
+    } else {
+      setRightPaneOpen(true);
+      setRightTab('images');
+      setMobilePane('right');
+    }
+  };
+
+  const handleGenerateImage = async (payload: GenerateImagePayload) => {
+    setIsGeneratingImage(true);
+    setFeedback(null);
+    try {
+      const res = await generateStudioImage(payload);
+      setFromMock((prev) => prev || res.fromMock);
+      setArticleImages((prev) => [res.data, ...prev]);
+      setFeedback({
+        variant: res.data.is_placeholder ? 'info' : 'success',
+        message: res.data.is_placeholder
+          ? '已生成 AI 占位配图，可直接插入正文预览效果（后续接真图 API 自动替换出图）。'
+          : '配图生成完成，可一键插入到文首或正文光标处。',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '生成配图失败';
+      setFeedback({ variant: 'error', message: msg });
+    } finally {
+      setIsGeneratingImage(false);
+    }
+  };
+
+  const handleInsertImageMarkdown = (
+    markdownSnippet: string,
+    placement: 'top' | 'cursor' | 'end',
+  ) => {
+    if (!article) {
+      setFeedback({
+        variant: 'warning',
+        message: '请先生成初稿，再将配图插入正文。',
+      });
+      return;
+    }
+
+    setDraftMarkdown((prev) => {
+      const trimmedPrev = prev.trimEnd();
+      if (placement === 'top') {
+        const headingMatch = prev.match(/^#\s[^\r\n]+\r?\n?/);
+        if (headingMatch) {
+          const head = headingMatch[0].trimEnd();
+          const rest = prev.slice(headingMatch[0].length).replace(/^\s+/, '');
+          return `${head}\n\n${markdownSnippet}${rest ? `\n\n${rest}` : ''}`;
+        }
+        return `${markdownSnippet}${prev.trimStart() ? `\n\n${prev.trimStart()}` : ''}`;
+      }
+
+      if (placement === 'cursor' && editorCursorPos != null) {
+        const safePos = Math.max(0, Math.min(prev.length, editorCursorPos));
+        const before = prev.slice(0, safePos).replace(/\n+$/, '');
+        const after = prev.slice(safePos).replace(/^\n+/, '');
+        return `${before ? `${before}\n\n` : ''}${markdownSnippet}${after ? `\n\n${after}` : ''}`;
+      }
+
+      return `${trimmedPrev ? `${trimmedPrev}\n\n` : ''}${markdownSnippet}`;
+    });
+
+    setHasUnsavedChanges(true);
+    setMobilePane('center');
+    setFocusImageDrawerOpen(false);
+    setFeedback({
+      variant: 'success',
+      message: '已将配图插入正文（按 Ctrl+S 或点右上「保存」即可写入稿件）。',
+    });
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[#faf8f5]">
       {/* Slim Top Command Bar */}
@@ -650,6 +756,15 @@ export function StudioPage() {
               查看素材溯源
             </Button>
           )}
+
+          <Button
+            variant="outline"
+            size="xs"
+            icon={<ImagePlus className="h-3.5 w-3.5" />}
+            onClick={handleOpenImagesPanel}
+          >
+            AI 配图{articleImages.length > 0 ? ` (${articleImages.length})` : ''}
+          </Button>
 
           <Button
             variant="outline"
@@ -955,17 +1070,18 @@ export function StudioPage() {
                 setDraftMarkdown(next);
                 setHasUnsavedChanges(true);
               }}
+              onCursorChange={setEditorCursorPos}
               onCitationClick={handleCitationClick}
               onGenerateFirstDraft={() => void handleGenerateDraft()}
               onToggleFocusMode={() => setFocusMode(!focusMode)}
             />
           </section>
 
-          {/* RIGHT PANE: Copilot / Title Options / Outline Inspector */}
+          {/* RIGHT PANE: Copilot / AI Image / Title Options / Outline Inspector */}
           {!focusMode && (
             <aside
               className={[
-                'min-h-0 flex-col border-t border-[#d1d1cd] bg-[#faf8f5] lg:w-[296px] lg:shrink-0 lg:border-l lg:border-t-0 xl:w-[324px]',
+                'min-h-0 flex-col border-t border-[#d1d1cd] bg-[#faf8f5] lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 xl:w-[330px]',
                 rightPaneOpen ? 'lg:flex' : 'lg:hidden',
                 mobilePane === 'right' ? 'flex flex-1 lg:flex-none' : 'hidden',
               ].join(' ')}
@@ -978,6 +1094,11 @@ export function StudioPage() {
                 draftOutline={draftOutline}
                 personalViewpoint={personalViewpoint}
                 isRegenerating={isRegenerating}
+                activeTab={rightTab}
+                imageConfig={imageConfig}
+                articleImages={articleImages}
+                isGeneratingImage={isGeneratingImage}
+                onTabChange={setRightTab}
                 onTitleChange={(next) => {
                   setDraftTitle(next);
                   setHasUnsavedChanges(true);
@@ -996,10 +1117,50 @@ export function StudioPage() {
                 onRegenerateWithInstruction={(inst) =>
                   void handleRegenerateWithInstruction(inst)
                 }
+                onGenerateImage={handleGenerateImage}
+                onInsertImageMarkdown={handleInsertImageMarkdown}
                 onGoToTemplates={() => navigate('/templates')}
               />
             </aside>
           )}
+        </div>
+      )}
+
+      {/* Focus Mode Slide-Over AI Image Drawer */}
+      {focusMode && focusImageDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 bg-[#27251e]/25"
+            onClick={() => setFocusImageDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex h-full w-[380px] max-w-[92vw] flex-col border-l border-[#d1d1cd] bg-[#faf8f5]">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#e5e3de] px-4 py-3">
+              <span className="text-[14px] font-medium text-[#27251e]">
+                AI 配图工作台
+              </span>
+              <button
+                type="button"
+                onClick={() => setFocusImageDrawerOpen(false)}
+                aria-label="关闭配图抽屉"
+                className="rounded-[6px] p-1 text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+              <StudioImagePanel
+                articleId={article?.id ?? null}
+                draftTitle={draftTitle}
+                draftOutline={draftOutline}
+                imageConfig={imageConfig}
+                images={articleImages}
+                generating={isGeneratingImage}
+                onGenerateImage={handleGenerateImage}
+                onInsertMarkdown={handleInsertImageMarkdown}
+              />
+            </div>
+          </div>
         </div>
       )}
 
