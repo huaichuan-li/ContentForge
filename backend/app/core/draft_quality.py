@@ -7,11 +7,22 @@ from typing import Any
 
 from app.core.prompts import AI_CLICHE_PHRASES, AI_CLICHE_REGEXES, LENGTH_PRESETS
 
-_CITATION_RE = re.compile(r"\[(\d+)\](?!\()")
+_CITATION_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n"
+    r"[\s\S]*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*\r?$|\Z)"
+    r"|^ {0,3}\[\d+\]:[^\n]*|`+[^`\n]+`+|(?<![\\\[])\[(?P<ref>\d+)\](?!\()",
+    re.MULTILINE,
+)
 _PLACEHOLDER_RE = re.compile(r"【[^】\n]{1,30}】")
-_TEMPLATE_LEAK_RE = re.compile(r"(?:^>\s*模板骨架：|论点位\s*\d+|【待补充事实素材】)", re.MULTILINE)
-_TRAILING_TRACE_RE = re.compile(r"\n*(?:^-{3,}\s*\n+)?^#{2,3}\s*参考素材溯源\b[\s\S]*$", re.MULTILINE)
-_H2_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
+_TEMPLATE_LEAK_RE = re.compile(
+    r"^(?:>\s*模板骨架\s*[:：]|(?:#{1,6}[ \t]+)?(?:论点位|Slot)[ \t]*\d+)|【待补充事实素材】",
+    re.MULTILINE | re.IGNORECASE,
+)
+_TRAILING_TRACE_RE = re.compile(
+    r"\n*(?:^-{3,}[ \t]*\r?\n+)?^#{2,3}[ \t]*参考素材溯源[ \t]*(?:[:：][ \t]*)?(?:\r?\n|$)[\s\S]*$",
+    re.MULTILINE,
+)
+_H2_RE = re.compile(r"^##[ \t]+(.+)$", re.MULTILINE)
 _LIST_LINE_RE = re.compile(r"^(?:[-*+]|\d+\.)\s+", re.MULTILINE)
 _BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
 _IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\)$")
@@ -68,17 +79,16 @@ def _sanitize_no_forbidden(text: str, forbidden_tokens: list[str]) -> str:
         "|".join(re.escape(token) for token in sorted(forbidden_tokens, key=len, reverse=True)),
         flags=re.IGNORECASE,
     )
-    cleaned = pattern.sub("", text)
-    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    while True:
+        cleaned = re.sub(r"[ \t]{2,}", " ", pattern.sub("", text)).strip()
+        if cleaned == text:
+            return cleaned
+        text = cleaned
 
 
 def _overlaps_forbidden(candidate: str, forbidden_tokens: list[str]) -> bool:
     lowered = candidate.lower()
-    for token in forbidden_tokens:
-        tok_low = token.lower()
-        if tok_low in lowered or lowered in tok_low:
-            return True
-    return False
+    return any(token.lower() in lowered for token in forbidden_tokens)
 
 
 def count_forbidden_hits(texts: list[str], forbidden_words: list[str]) -> int:
@@ -93,24 +103,26 @@ def count_forbidden_hits(texts: list[str], forbidden_words: list[str]) -> int:
     return sum(len(pattern.findall(str(text))) for text in texts if text)
 
 
+def _citation_matches(text: str) -> list[tuple[re.Match[str], int]]:
+    return [(match, int(match["ref"])) for match in _CITATION_RE.finditer(text) if match["ref"]]
+
+
 def strip_invalid_citations(text: str, max_ref: int) -> tuple[str, list[int]]:
     """Remove out-of-range [k] citation markers while preserving valid Markdown verbatim."""
     if not text or max_ref <= 0:
         return text, []
 
     invalid_matches = [
-        match
-        for match in _CITATION_RE.finditer(text)
-        if not (1 <= int(match.group(1)) <= max_ref)
+        (match, ref) for match, ref in _citation_matches(text) if not 1 <= ref <= max_ref
     ]
     if not invalid_matches:
         return text, []
 
-    invalid_refs = sorted({int(match.group(1)) for match in invalid_matches})
+    invalid_refs = sorted({ref for _, ref in invalid_matches})
 
     # Merge contiguous invalid citation blocks (e.g., [9][10]) before cleaning spot spaces.
     spans: list[tuple[int, int]] = []
-    for match in invalid_matches:
+    for match, _ in invalid_matches:
         start, end = match.span()
         if spans and spans[-1][1] == start:
             spans[-1] = (spans[-1][0], end)
@@ -127,7 +139,7 @@ def strip_invalid_citations(text: str, max_ref: int) -> tuple[str, list[int]]:
         if left_last in (" ", "\t") and right_first in (" ", "\t"):
             right = right[1:]
         elif left_last in (" ", "\t") and (
-            not right_first or right_first == "\n" or right_first in _CJK_PUNCT_OR_CLOSE
+            not right_first or right_first in ("\r", "\n") or right_first in _CJK_PUNCT_OR_CLOSE
         ):
             left = re.sub(r"[ \t]+$", "", left)
         elif (not left_last or left_last == "\n") and right_first in (" ", "\t"):
@@ -153,8 +165,11 @@ def _extract_paragraphs(body: str) -> list[str]:
                 continue
             if line.startswith("#") or _HR_LINE_RE.match(line) or _IMAGE_LINE_RE.match(line):
                 continue
-            if line.startswith("> 模板骨架："):
+            if line.startswith(">") and _TEMPLATE_LEAK_RE.match(line):
                 continue
+            if _LIST_LINE_RE.match(line) and kept_lines:
+                paragraphs.append("\n".join(kept_lines))
+                kept_lines = []
             kept_lines.append(line)
         if kept_lines:
             paragraphs.append("\n".join(kept_lines))
@@ -193,35 +208,33 @@ def _viewpoint_integrated(personal_viewpoint: str, text_blob: str) -> bool:
 def _detect_cliches(
     text: str, forbidden_tokens: list[str]
 ) -> tuple[list[str], int]:
-    hits: list[str] = []
-    seen: set[str] = set()
-    total_occurrences = 0
+    matches: list[tuple[int, int, str]] = []
 
     for phrase in AI_CLICHE_PHRASES:
         if _overlaps_forbidden(phrase, forbidden_tokens):
             continue
-        count = text.count(phrase)
-        if count > 0:
-            total_occurrences += count
-            if phrase not in seen:
-                seen.add(phrase)
-                hits.append(phrase)
+        matches.extend(
+            (match.start(), match.end(), phrase) for match in re.finditer(re.escape(phrase), text)
+        )
 
     for label, pattern in AI_CLICHE_REGEXES:
         if _overlaps_forbidden(label, forbidden_tokens):
             continue
-        matches = [
-            match.group(0)
+        matches.extend(
+            (match.start(), match.end(), label)
             for match in pattern.finditer(text)
             if not _overlaps_forbidden(match.group(0), forbidden_tokens)
-        ]
-        if matches:
-            total_occurrences += len(matches)
-            if label not in seen:
-                seen.add(label)
-                hits.append(label)
+        )
 
-    return hits[:8], total_occurrences
+    hits: dict[str, None] = {}
+    total_occurrences = 0
+    last_end = 0
+    for start, end, label in sorted(matches, key=lambda match: (match[0], -match[1])):
+        if start >= last_end:
+            last_end = end
+            total_occurrences += 1
+            hits[label] = None
+    return list(hits)[:8], total_occurrences
 
 
 def _clamp_score(value: float) -> int:
@@ -287,7 +300,7 @@ def evaluate_draft_quality(
         }
     )
     valid_ref_set = set(expected_refs)
-    found_refs = [int(m.group(1)) for m in _CITATION_RE.finditer(body)]
+    found_refs = [ref for _, ref in _citation_matches(body)]
     if valid_ref_set:
         cited_refs = sorted({ref for ref in found_refs if ref in valid_ref_set})
         invalid_refs = sorted({ref for ref in found_refs if ref not in valid_ref_set})
@@ -298,14 +311,16 @@ def evaluate_draft_quality(
         citation_coverage = 0.0
 
     # Clichés, template leaks, and unreplaced placeholders
-    cliche_hits, total_cliche_occurrences = _detect_cliches(
-        f"{clean_title}\n{body}", forbidden_tokens
-    )
+    headlines = list(dict.fromkeys([clean_title, *clean_options]))
+    cliche_hits, total_cliche_occurrences = _detect_cliches("\n".join([*headlines, body]), forbidden_tokens)
     remaining_forbidden_body = count_forbidden_hits([body], forbidden_tokens)
     remaining_forbidden_titles = count_forbidden_hits(
-        [clean_title, *clean_options, *clean_outline], forbidden_tokens
+        [clean_title, *clean_options], forbidden_tokens
     )
-    remaining_forbidden_total = remaining_forbidden_body + remaining_forbidden_titles
+    remaining_forbidden_total = (
+        remaining_forbidden_body + remaining_forbidden_titles
+        + count_forbidden_hits(clean_outline, forbidden_tokens)
+    )
 
     leaks = _TEMPLATE_LEAK_RE.findall(body)
     body_placeholders = _PLACEHOLDER_RE.findall(body)
@@ -322,7 +337,7 @@ def evaluate_draft_quality(
     anti_ai_score -= min(24, len(leaks) * 12)
     anti_ai_score -= min(20, len(body_placeholders) * 10)
     anti_ai_score = _clamp_score(anti_ai_score)
-    if anti_ai_score >= 92:
+    if not (cliche_hits or scrubbed_count or remaining_forbidden_total or leaks or body_placeholders):
         anti_ai_note = "未检出常见 AI 套话与模板禁用词，表达自然克制。"
     else:
         parts: list[str] = []
@@ -336,13 +351,13 @@ def evaluate_draft_quality(
 
     # 2. citation_grounding
     if not valid_ref_set:
-        cite_score = 35
+        cite_score = _clamp_score(35 - len(invalid_refs) * 15)
         cite_note = "当前未关联可核验素材，缺少一手溯源支撑。"
     else:
         cited_para_count = sum(
             1
             for para in paragraphs
-            if any(int(m.group(1)) in valid_ref_set for m in _CITATION_RE.finditer(para))
+            if any(ref in valid_ref_set for _, ref in _citation_matches(para))
         )
         factual_denominator = max(1, paragraph_count - (1 if paragraph_count >= 3 else 0))
         para_ratio = min(1.0, cited_para_count / factual_denominator) if paragraph_count else 0.0
@@ -356,7 +371,7 @@ def evaluate_draft_quality(
         elif citation_coverage >= 0.8 and para_ratio >= 0.65:
             cite_note = (
                 f"已覆盖 {len(cited_refs)}/{len(valid_ref_set)} 条素材，"
-                "核心论断均有 [n] 溯源支撑。"
+                "多数核心段落含有 [n] 溯源标注。"
             )
         else:
             cite_note = (
@@ -468,12 +483,12 @@ def evaluate_draft_quality(
         voice_score -= 12
     voice_score = _clamp_score(voice_score)
 
-    if voice_score >= 88:
-        voice_note = "语气克制稳健、无模板禁用词残留，立场表达清晰。"
-    elif remaining_forbidden_total or scrubbed_count:
+    if remaining_forbidden_total or scrubbed_count:
         voice_note = "检测到模板禁用词触发记录，需人工复核替换处语境是否顺滑。"
     elif not vp_ok:
         voice_note = "正文未充分展开所输入的个人判断，建议在开篇或结论段点明立场。"
+    elif voice_score >= 88:
+        voice_note = "语气克制稳健、无模板禁用词残留，立场表达清晰。"
     else:
         voice_note = "存在感叹号偏多或和稀泥表述，建议用确定事实收紧语气。"
 
@@ -587,14 +602,18 @@ def evaluate_draft_quality(
             "成稿各项指标均已达标，建议重点打磨前两句钩子与文末互动提问后即可导出发布。"
         ]
 
-    # Final belt-and-suspenders scrub so NO forbidden word can ever appear in emitted report JSON.
+    # Diagnostic labels and prose may themselves match a template's forbidden words.
     safe_cliches = [
         cleaned
         for item in cliche_hits
         if (cleaned := _sanitize_no_forbidden(item, forbidden_tokens))
     ]
     safe_dimensions = [
-        {**dim, "note": _sanitize_no_forbidden(dim["note"], forbidden_tokens)}
+        {
+            **dim,
+            "label": _sanitize_no_forbidden(dim["label"], forbidden_tokens),
+            "note": _sanitize_no_forbidden(dim["note"], forbidden_tokens),
+        }
         for dim in dimensions
     ]
     safe_suggestions = [

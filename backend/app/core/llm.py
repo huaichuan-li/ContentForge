@@ -7,12 +7,29 @@ import json
 import logging
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.core.draft_quality import (
+    count_forbidden_hits,
+    evaluate_draft_quality,
+    strip_invalid_citations,
+)
+from app.core.prompts import (
+    VARIANT_BLUEPRINTS,
+    build_draft_prompt,
+    build_extract_template_prompt,
+    build_revise_selection_prompt,
+    build_trial_preview_prompt,
+    build_variant_prompt,
+    index_materials_for_prompt,
+)
 from app.core.responses import TemplateCategory
 
 logger = logging.getLogger(__name__)
@@ -24,12 +41,20 @@ _CATEGORY_LABELS: dict[str, str] = {
     TemplateCategory.OPINION_CLASH.value: "观点对垒",
 }
 
-DRAFT_VARIANT_ANGLES = (
-    ("方案 A · 事实深挖版", "紧扣一手数据与一线案例，层层剖析底层因果与行业拐点"),
-    ("方案 B · 观点犀利版", "反常识判断开篇切入，强化立场张力与独立洞察"),
-    ("方案 C · 实战清单版", "聚焦读者高频痛点与可执行步骤，突出避坑与落地清单"),
+DRAFT_VARIANT_ANGLES = tuple(
+    (blueprint["label"], blueprint["angle_summary"]) for blueprint in VARIANT_BLUEPRINTS
 )
 _CITATION = re.compile(r"\[\d+\]")
+_REQUEST_TEMPERATURE: ContextVar[float] = ContextVar("_REQUEST_TEMPERATURE", default=0.4)
+
+
+@contextmanager
+def _with_temperature(temp: float) -> Iterator[None]:
+    token = _REQUEST_TEMPERATURE.set(temp)
+    try:
+        yield
+    finally:
+        _REQUEST_TEMPERATURE.reset(token)
 
 
 class LLMClient(ABC):
@@ -66,6 +91,9 @@ class LLMClient(ABC):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> dict[str, Any]:
         """Generate 3 title options, outline, traceable Markdown draft, and citations."""
 
@@ -78,6 +106,9 @@ class LLMClient(ABC):
         personal_viewpoint: str = "",
         instruction: str = "",
         variant_count: int = 3,
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
         """Generate full drafts from up to three distinct editorial angles."""
 
@@ -142,50 +173,84 @@ def _scrub_markdown(text: str, forbidden_words: list[str]) -> str:
     return text
 
 
-def _index_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
-            "ref_index": material.get("ref_index", idx),
-            "material_id": material.get("id"),
-            "title": material.get("title"),
-            "url": material.get("url", ""),
-            "source_name": material.get("source_name", ""),
-            "summary": material.get("summary", ""),
-            "content": str(material.get("content") or "")[:1800],
-        }
-        for idx, material in enumerate(materials, start=1)
-    ]
-
-
-def _variant_citations(
-    materials: list[dict[str, Any]], forbidden: list[str]
-) -> list[dict[str, Any]]:
+def _draft_citations(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "ref_index": idx,
-            "material_id": material.get("id"),
-            "title": _scrub_markdown(str(material.get("title") or f"参考素材 {idx}"), forbidden),
+            "material_id": material.get("material_id", material.get("id")),
+            "title": str(material.get("title") or f"参考素材 {idx}"),
             "url": str(material.get("url") or ""),
-            "source_name": _scrub_markdown(str(material.get("source_name") or "原始素材"), forbidden),
-            "snippet": _scrub_markdown(_extract_snippet(material, 130), forbidden),
+            "source_name": str(material.get("source_name") or "原始素材"),
+            "snippet": _extract_snippet(material, 130),
         }
         for idx, material in enumerate(materials, start=1)
     ]
 
 
-def _draft_variant(
-    index: int,
+def _clean_editorial_plan(
+    plan: Any, forbidden: list[str], max_ref: int
+) -> tuple[dict[str, Any] | None, int]:
+    if not isinstance(plan, dict):
+        return None, 0
+
+    def string_field(item: dict[str, Any], key: str) -> str:
+        value = item.get(key)
+        return value if isinstance(value, str) else ""
+
+    thesis = string_field(plan, "core_thesis")
+    takeaway = string_field(plan, "reader_takeaway")
+    texts = [thesis, takeaway]
+    allocation = plan.get("evidence_allocation")
+    evidence: list[dict[str, Any]] = []
+    if isinstance(allocation, list):
+        for item in allocation:
+            if not isinstance(item, dict):
+                continue
+            section = string_field(item, "section")
+            key_fact = string_field(item, "key_fact")
+            texts.extend((section, key_fact))
+            clean_section = _scrub_markdown(section, forbidden).strip()
+            clean_fact = _scrub_markdown(key_fact, forbidden).strip()
+            if clean_section and clean_fact:
+                raw_refs = item.get("refs")
+                refs = (
+                    [ref for ref in raw_refs if type(ref) is int and 1 <= ref <= max_ref]
+                    if isinstance(raw_refs, list)
+                    else []
+                )
+                evidence.append(
+                    {"section": clean_section, "refs": list(dict.fromkeys(refs)), "key_fact": clean_fact}
+                )
+
+    scrubbed_count = count_forbidden_hits(texts, forbidden)
+    thesis = _scrub_markdown(thesis, forbidden).strip()
+    takeaway = _scrub_markdown(takeaway, forbidden).strip()
+    if not thesis or not takeaway:
+        return None, scrubbed_count
+    return {
+        "core_thesis": thesis,
+        "reader_takeaway": takeaway,
+        "evidence_allocation": evidence,
+    }, scrubbed_count
+
+
+def _finalize_draft(
     draft: dict[str, Any],
     citations: list[dict[str, Any]],
     forbidden: list[str],
+    *,
+    template: dict[str, Any] | None = None,
+    personal_viewpoint: str = "",
+    length_preset: str = "standard",
+    require_outline: bool = False,
 ) -> dict[str, Any]:
     title_options = draft.get("title_options")
-    outline = draft.get("outline")
+    outline = draft.get("outline", [])
     content = draft.get("content_markdown")
     if not isinstance(title_options, list) or not isinstance(outline, list):
-        raise TypeError("LLM draft variant requires title_options and outline arrays")
+        raise TypeError("LLM draft requires title_options and outline arrays")
     if not isinstance(content, str):
-        raise TypeError("LLM draft variant requires content_markdown")
+        raise TypeError("LLM draft requires content_markdown")
 
     def clean_lines(items: list[Any]) -> list[str]:
         return [
@@ -194,22 +259,83 @@ def _draft_variant(
             if isinstance(item, str) and (cleaned := _scrub_markdown(item, forbidden).strip())
         ]
 
+    raw_title = draft.get("title")
+    raw_title = raw_title if isinstance(raw_title, str) else ""
+    scrubbed_count = count_forbidden_hits(
+        [raw_title, content, *(item for item in [*title_options, *outline] if isinstance(item, str))],
+        forbidden,
+    )
+    editorial_plan, plan_hits = _clean_editorial_plan(
+        draft.get("editorial_plan"), forbidden, len(citations)
+    )
     options = clean_lines(title_options)
     sections = clean_lines(outline)
-    body = _scrub_markdown(content, forbidden).strip()
-    if not options or not sections or not body:
-        raise ValueError("LLM draft variant is missing a title, outline or body")
-    title = _scrub_markdown(str(draft.get("title") or options[0]), forbidden).strip()
-    label, angle_summary = DRAFT_VARIANT_ANGLES[index]
-    return {
-        "id": f"var_{index + 1}",
-        "label": label,
-        "angle_summary": angle_summary,
-        "title": title or options[0],
+    body = _scrub_markdown(content, forbidden)
+    if citations:
+        body, invalid_refs = strip_invalid_citations(body, len(citations))
+        if invalid_refs:
+            # Removing a reference can bring the fragments of a forbidden word together.
+            body = _scrub_markdown(body, forbidden)
+    if not options or (require_outline and not sections) or not body.strip():
+        raise ValueError("LLM draft is missing a title, outline or body")
+    title = _scrub_markdown(raw_title, forbidden).strip() or options[0]
+    cleaned_citations = []
+    for citation in citations:
+        url = str(citation.get("url") or "")
+        cleaned_citations.append({
+            "ref_index": citation.get("ref_index"),
+            "material_id": citation.get("material_id"),
+            **{
+                key: _scrub_markdown(str(citation.get(key) or ""), forbidden)
+                for key in ("title", "source_name", "snippet")
+            },
+            # Keep source URLs intact, or omit them when the URL itself contains a banned term.
+            "url": "" if count_forbidden_hits([url], forbidden) else url,
+        })
+    fields = {
+        "title": title,
         "title_options": options,
         "outline": sections,
         "content_markdown": body,
-        "citations": [dict(citation) for citation in citations],
+        "citations": cleaned_citations,
+    }
+    return {
+        **fields,
+        "editorial_plan": editorial_plan,
+        "quality_report": evaluate_draft_quality(
+            **fields,
+            template={**(template or {}), "forbidden_words": forbidden},
+            personal_viewpoint=personal_viewpoint,
+            length_preset=length_preset,
+            forbidden_hits_scrubbed=scrubbed_count + plan_hits,
+        ),
+    }
+
+
+def _draft_variant(
+    index: int,
+    draft: dict[str, Any],
+    citations: list[dict[str, Any]],
+    forbidden: list[str],
+    *,
+    template: dict[str, Any] | None = None,
+    personal_viewpoint: str = "",
+    length_preset: str = "standard",
+) -> dict[str, Any]:
+    label, angle_summary = DRAFT_VARIANT_ANGLES[index]
+    return {
+        "id": VARIANT_BLUEPRINTS[index]["id"],
+        "label": _scrub_markdown(label, forbidden),
+        "angle_summary": _scrub_markdown(angle_summary, forbidden),
+        **_finalize_draft(
+            draft,
+            citations,
+            forbidden,
+            template=template,
+            personal_viewpoint=personal_viewpoint,
+            length_preset=length_preset,
+            require_outline=True,
+        ),
     }
 
 
@@ -703,25 +829,16 @@ class MockLLMClient(LLMClient):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> dict[str, Any]:
         topic_title = str(topic.get("title") or "今日 AI 实战选题").strip()
         topic_summary = str(topic.get("one_line_summary") or "").strip()
         why_worth = str(topic.get("why_worth_writing") or "").strip()
         forbidden = [str(w) for w in (template.get("forbidden_words") or [])]
 
-        # Build traceable citations strictly from passed materials
-        citations: list[dict[str, Any]] = []
-        for idx, mat in enumerate(materials, start=1):
-            citations.append(
-                {
-                    "ref_index": idx,
-                    "material_id": mat.get("id"),
-                    "title": str(mat.get("title") or f"参考素材 {idx}"),
-                    "url": str(mat.get("url") or ""),
-                    "source_name": str(mat.get("source_name") or "原始素材"),
-                    "snippet": _extract_snippet(mat, max_len=130),
-                }
-            )
+        citations = _draft_citations(materials)
 
         angle_hint = personal_viewpoint.strip() or why_worth or "从效率与落地视角看清真实变化"
         formulas = [str(f) for f in (template.get("title_formulas") or []) if str(f).strip()]
@@ -729,8 +846,7 @@ class MockLLMClient(LLMClient):
             formulas.append(f"【事件/热点】：{len(formulas) + 1} 个值得立刻复盘的实战洞察")
 
         title_options = [
-            _scrub_forbidden(_fill_title_formula(formulas[i], topic_title, angle_hint, i), forbidden)
-            for i in range(3)
+            _fill_title_formula(formulas[i], topic_title, angle_hint, i) for i in range(3)
         ]
         chosen_title = title_options[0]
 
@@ -753,7 +869,6 @@ class MockLLMClient(LLMClient):
         ending_action = str(
             template.get("ending_action") or "总结可复用动作清单，并在文末引导评论区讨论。"
         )
-        tone_style = str(template.get("tone_style") or "克制、务实、结构清晰")
 
         # Build structured outline
         outline: list[str] = [f"开头（{hook_type}）：交代核心事件并亮明判断"]
@@ -769,8 +884,6 @@ class MockLLMClient(LLMClient):
         if citations:
             lead_cite = citations[0]
             opening_lines = [
-                f"> 模板骨架：{template.get('name', '标准模板')} ｜ 语气约束：{tone_style}",
-                "",
                 (
                     f"最近在「{lead_cite['source_name']}」等一手信息源中，关于**{topic_title}**的讨论迅速升温 "
                     f"[{lead_cite['ref_index']}]。{topic_summary or lead_cite['snippet']}"
@@ -778,16 +891,17 @@ class MockLLMClient(LLMClient):
             ]
         else:
             opening_lines = [
-                f"> 模板骨架：{template.get('name', '标准模板')} ｜ 语气约束：{tone_style}",
-                "",
                 f"围绕**{topic_title}**，{topic_summary or '当前尚未关联原始素材，请先在左侧勾选参考素材以补齐可核验事实。'}",
             ]
 
         if personal_viewpoint.strip():
+            viewpoint_opening = {
+                "conversational": "我的看法是",
+                "sharp": "先下判断",
+                "pragmatic": "执行时先记住这一条",
+            }.get(style_preset, "结合一线实战观察，我的核心判断很直接")
             opening_lines.append("")
-            opening_lines.append(
-                f"结合一线实战观察，我的核心判断很直接：**{personal_viewpoint.strip()}**"
-            )
+            opening_lines.append(f"{viewpoint_opening}：**{personal_viewpoint.strip()}**")
         elif why_worth:
             opening_lines.append("")
             opening_lines.append(f"之所以值得今天专门拆透，是因为：{why_worth}")
@@ -801,6 +915,8 @@ class MockLLMClient(LLMClient):
         sections.extend(opening_lines)
         sections.append("")
 
+        evidence_allocation = []
+        excerpt_limit = {"concise": 100, "deep": 220}.get(length_preset, 160)
         for slot_idx, slot in enumerate(argument_slots):
             slot_name = str(slot.get("slot_name") or f"核心拆解 {slot_idx + 1}")
             progression = str(slot.get("progression_logic") or "").strip()
@@ -819,9 +935,12 @@ class MockLLMClient(LLMClient):
                 raw_content = str(mat_obj.get("content") or mat_obj.get("summary") or "").strip()
                 paragraphs = [p.strip() for p in re.split(r"\n+", raw_content) if p.strip()]
                 fact_excerpt = (
-                    _clean_text(paragraphs[0], max_len=220)
+                    _clean_text(paragraphs[0], max_len=excerpt_limit)
                     if paragraphs
                     else primary_cite["snippet"]
+                )
+                evidence_allocation.append(
+                    {"section": slot_name, "refs": [primary_cite["ref_index"]], "key_fact": fact_excerpt}
                 )
 
                 if progression:
@@ -866,23 +985,24 @@ class MockLLMClient(LLMClient):
             f"{ending_action}"
         )
 
-        if citations:
-            sections.append("")
-            sections.append("---")
-            sections.append("### 参考素材溯源")
-            for c in citations:
-                url_part = f" ({c['url']})" if c["url"] else ""
-                sections.append(f"- [{c['ref_index']}] {c['source_name']}：《{c['title']}》{url_part}")
-
-        content_markdown = _scrub_forbidden("\n".join(sections), forbidden)
-
-        return {
-            "title": chosen_title,
-            "title_options": title_options,
-            "outline": outline,
-            "content_markdown": content_markdown,
-            "citations": citations,
-        }
+        return _finalize_draft(
+            {
+                "title": chosen_title,
+                "title_options": title_options,
+                "outline": outline,
+                "content_markdown": "\n".join(sections),
+                "editorial_plan": {
+                    "core_thesis": personal_viewpoint.strip() or topic_summary or why_worth or topic_title,
+                    "reader_takeaway": ending_action,
+                    "evidence_allocation": evidence_allocation,
+                },
+            },
+            citations,
+            forbidden,
+            template=template,
+            personal_viewpoint=personal_viewpoint,
+            length_preset=length_preset,
+        )
 
     async def generate_draft_variants(
         self,
@@ -892,12 +1012,15 @@ class MockLLMClient(LLMClient):
         personal_viewpoint: str = "",
         instruction: str = "",
         variant_count: int = 3,
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
         subject = str(topic.get("title") or "今日 AI 实战选题")
         summary = str(topic.get("one_line_summary") or "").strip()
         viewpoint = personal_viewpoint.strip() or str(topic.get("why_worth_writing") or "").strip()
         forbidden = template.get("forbidden_words") or []
-        citations = _variant_citations(materials, forbidden)
+        citations = _draft_citations(materials)
         facts = [
             f"{cite['source_name']}：{cite['snippet'] or cite['title']} [{cite['ref_index']}]"
             for cite in citations
@@ -910,7 +1033,11 @@ class MockLLMClient(LLMClient):
             for slot in template.get("argument_slots") or []
         ]
         ending = str(template.get("ending_action") or "欢迎分享可核验的实践结果。")
-        takeaway = viewpoint or "先核对素材与适用条件，再判断能否迁移到自己的工作流。"
+        takeaway = viewpoint or {
+            "conversational": "先看看原始记录，再想想自己的流程能不能这么做。",
+            "sharp": "先核对证据。适用条件对不上，结论就不能照搬。",
+            "pragmatic": "先核对来源，再拿一项任务做对照，最后记录适用条件。",
+        }.get(style_preset, "先核对素材与适用条件，再判断能否迁移到自己的工作流。")
         instruction = instruction.strip()
 
         schemes = [
@@ -970,9 +1097,24 @@ class MockLLMClient(LLMClient):
                         "title_options": titles,
                         "outline": ["开头", *(heading for heading, _ in sections), "结尾"],
                         "content_markdown": "\n\n".join(blocks),
+                        "editorial_plan": {
+                            "core_thesis": viewpoint or titles[0],
+                            "reader_takeaway": takeaway,
+                            "evidence_allocation": [
+                                {
+                                    "section": sections[1 if index else 0][0],
+                                    "refs": [cite["ref_index"]],
+                                    "key_fact": cite["snippet"] or cite["title"],
+                                }
+                                for cite in citations
+                            ],
+                        },
                     },
                     citations,
                     forbidden,
+                    template=template,
+                    personal_viewpoint=personal_viewpoint,
+                    length_preset=length_preset,
                 )
             )
         return variants
@@ -1040,7 +1182,7 @@ class MockLLMClient(LLMClient):
         elif restrained:
             reason = "收敛绝对化修饰，保持语气克制。"
 
-        indexed_materials = _index_materials(materials or [])
+        indexed_materials = index_materials_for_prompt(materials or [])
         material_refs = {f"[{material['ref_index']}]" for material in indexed_materials}
         wants_data = "数据" in comment
         if wants_data or "案例" in comment:
@@ -1324,7 +1466,7 @@ class OpenAICompatibleLLMClient(LLMClient):
             ],
         }
         if not reasoning_model:
-            payload["temperature"] = 0.4
+            payload["temperature"] = _REQUEST_TEMPERATURE.get()
             payload["response_format"] = {"type": "json_object"}
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -1338,8 +1480,10 @@ class OpenAICompatibleLLMClient(LLMClient):
                 response = await client.post(endpoint, headers=headers, json=retry_payload)
 
             response.raise_for_status()
-            body = response.json()
-            content = str(body["choices"][0]["message"].get("content") or "")
+            choice = response.json()["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise HTTPException(status_code=502, detail="模型输出达到长度上限，请缩短篇幅后重试。")
+            content = str(choice["message"].get("content") or "")
             return _parse_json_object(content)
 
     async def cluster_materials(
@@ -1458,24 +1602,12 @@ class OpenAICompatibleLLMClient(LLMClient):
     async def extract_template(
         self, category: str, sample_articles: list[str], highlight_note: str = ""
     ) -> dict[str, Any]:
-        system_prompt = (
-            "你是 ContentForge 模板提炼专家。请对用户粘贴的 1-3 篇同类型爆文执行「多篇求同、去内容化抽骨架」："
-            "必须彻底剥离原文具体事件、人名、产品名，输出通用结构骨架与一句拆解依据。"
-            "严格返回 JSON 对象，包含字段：suggested_name, category, title_formulas (2-3条), "
-            "opening_hook ({hook_type, writing_instruction, suggested_words}), "
-            "argument_slots (2-4个 {slot_name, progression_logic, writing_guidance}), "
-            "case_citation_rules, ending_action, tone_style, forbidden_words (字符串数组), "
-            "case_preferences, extraction_rationale。"
-        )
-        user_payload = {
-            "category": category,
-            "highlight_note": highlight_note,
-            "sample_articles": [s[:4000] for s in sample_articles[:3]],
-        }
         try:
-            data = await self._call_json(
-                system_prompt, json.dumps(user_payload, ensure_ascii=False)
-            )
+            bundle = build_extract_template_prompt(category, sample_articles, highlight_note)
+            with _with_temperature(bundle.temperature):
+                data = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
             required = {"suggested_name", "title_formulas", "opening_hook", "argument_slots"}
             if required.issubset(data.keys()):
                 data.setdefault("category", category)
@@ -1503,61 +1635,43 @@ class OpenAICompatibleLLMClient(LLMClient):
         template: dict[str, Any],
         personal_viewpoint: str = "",
         instruction: str = "",
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> dict[str, Any]:
-        system_prompt = (
-            "你是 ContentForge 成稿工作台写作助手。硬约束：模板负责结构，素材负责事实，严禁纯编！"
-            "正文必须严格按模板区块撰写，所有事实必须来自给定 materials，并在句末用 [1]、[2] 标注对应素材编号，"
-            "绝不能出现模板禁用词。严格返回 JSON 对象："
-            "{title, title_options (3条), outline (字符串数组), content_markdown, "
-            "citations ([{ref_index, material_id, title, url, source_name, snippet}])}。"
-        )
-        indexed_materials = [
-            {
-                "ref_index": idx,
-                "material_id": m.get("id"),
-                "title": m.get("title"),
-                "url": m.get("url", ""),
-                "source_name": m.get("source_name", ""),
-                "summary": m.get("summary", ""),
-                "content": str(m.get("content", ""))[:1800],
-            }
-            for idx, m in enumerate(materials, start=1)
-        ]
-        user_payload = {
-            "topic": topic,
-            "template": template,
-            "materials": indexed_materials,
-            "personal_viewpoint": personal_viewpoint,
-            "instruction": instruction,
-        }
         try:
-            data = await self._call_json(
-                system_prompt,
-                json.dumps(user_payload, ensure_ascii=False),
-                max_tokens=6000,
+            bundle = build_draft_prompt(
+                topic,
+                [{**material, "ref_index": idx} for idx, material in enumerate(materials, start=1)],
+                template,
+                personal_viewpoint=personal_viewpoint,
+                instruction=instruction,
+                length_preset=length_preset,
+                style_preset=style_preset,
             )
-            if data.get("content_markdown") and data.get("title_options"):
-                data.setdefault("title", data["title_options"][0])
-                data.setdefault("outline", [])
-                if not data.get("citations"):
-                    data["citations"] = [
-                        {
-                            "ref_index": m["ref_index"],
-                            "material_id": m["material_id"],
-                            "title": str(m["title"] or ""),
-                            "url": str(m["url"] or ""),
-                            "source_name": str(m["source_name"] or ""),
-                            "snippet": _clean_text(str(m["summary"] or m["content"]), 130),
-                        }
-                        for m in indexed_materials
-                    ]
-                return data
-            raise ValueError("LLM generate_draft response missing content_markdown or title_options")
+            with _with_temperature(bundle.temperature):
+                data = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
+            return _finalize_draft(
+                data,
+                _draft_citations(materials),
+                template.get("forbidden_words") or [],
+                template=template,
+                personal_viewpoint=personal_viewpoint,
+                length_preset=length_preset,
+            )
         except Exception as exc:
             if self.fallback_to_mock:
                 logger.warning("OpenAI generate_draft failed (%s); falling back to mock.", exc)
                 return await self._fallback.generate_draft(
-                    topic, materials, template, personal_viewpoint, instruction
+                    topic,
+                    materials,
+                    template,
+                    personal_viewpoint,
+                    instruction,
+                    length_preset=length_preset,
+                    style_preset=style_preset,
                 )
             logger.error("LLM generate_draft failed (model=%s): %s", self.model, exc)
             raise _translate_llm_error(
@@ -1572,41 +1686,41 @@ class OpenAICompatibleLLMClient(LLMClient):
         personal_viewpoint: str = "",
         instruction: str = "",
         variant_count: int = 3,
+        *,
+        length_preset: str = "standard",
+        style_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
         count = max(1, min(3, variant_count))
         forbidden = template.get("forbidden_words") or []
-        citations = _variant_citations(materials, forbidden)
-        system_prompt = (
-            "你是 ContentForge 成稿工作台写作助手。按指定写作角度完成一篇可独立使用的稿件。"
-            "开头、标题和论证顺序都要体现该角度，同时遵循模板区块、语气和禁用词。"
-            "所有事实只能来自给定 materials，句末使用 [1]、[2] 等对应素材编号，严禁纯编。"
-            "严格返回 JSON 对象：{title, title_options (3条), outline (字符串数组), "
-            "content_markdown, citations ([{ref_index, material_id, title, url, source_name, snippet}])}。"
-        )
-        inputs = {
-            "topic": topic,
-            "template": template,
-            "materials": _index_materials(materials),
-            "personal_viewpoint": personal_viewpoint,
-            "instruction": instruction,
-        }
+        citations = _draft_citations(materials)
+        indexed_materials = [
+            {**material, "ref_index": idx} for idx, material in enumerate(materials, start=1)
+        ]
 
         async def generate_slot(index: int) -> dict[str, Any]:
-            label, angle_summary = DRAFT_VARIANT_ANGLES[index]
-            draft = await self._call_json(
-                system_prompt,
-                json.dumps(
-                    {
-                        **inputs,
-                        "variant_id": f"var_{index + 1}",
-                        "label": label,
-                        "angle_summary": angle_summary,
-                    },
-                    ensure_ascii=False,
-                ),
-                max_tokens=6000,
+            bundle = build_variant_prompt(
+                index,
+                topic,
+                indexed_materials,
+                template,
+                personal_viewpoint=personal_viewpoint,
+                instruction=instruction,
+                length_preset=length_preset,
+                style_preset=style_preset,
             )
-            return _draft_variant(index, draft, citations, forbidden)
+            with _with_temperature(bundle.temperature):
+                draft = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
+            return _draft_variant(
+                index,
+                draft,
+                citations,
+                forbidden,
+                template=template,
+                personal_viewpoint=personal_viewpoint,
+                length_preset=length_preset,
+            )
 
         variants: dict[int, dict[str, Any]] = {}
         errors: dict[int, Exception] = {}
@@ -1635,7 +1749,14 @@ class OpenAICompatibleLLMClient(LLMClient):
             logger.warning("LLM draft variants failed for slots %s (model=%s)", pending, self.model)
             if self.fallback_to_mock:
                 mock_variants = await self._fallback.generate_draft_variants(
-                    topic, materials, template, personal_viewpoint, instruction, count
+                    topic,
+                    materials,
+                    template,
+                    personal_viewpoint,
+                    instruction,
+                    count,
+                    length_preset=length_preset,
+                    style_preset=style_preset,
                 )
                 for index in pending:
                     variants[index] = mock_variants[index]
@@ -1657,30 +1778,22 @@ class OpenAICompatibleLLMClient(LLMClient):
         materials: list[dict[str, Any]] | None = None,
         article_title: str = "",
     ) -> dict[str, str]:
-        system_prompt = (
-            "你是 ContentForge 成稿工作台的文字编辑。按 comment 只改写 selected_text，"
-            "前后文和标题只能用来理解语境，禁止扩写到其他段落或重写全文。"
-            "遵循 tone_style 和 forbidden_words，保持 Markdown 结构及原有 [1][2] 等来源编号。"
-            "事实只能引用所给 materials。严格返回 JSON 对象："
-            '{"revised_text": "选段替换文字", "reason": "一句修改说明"}。'
-        )
         template = template or {}
         forbidden = template.get("forbidden_words") or []
-        indexed_materials = _index_materials(materials or [])
-        inputs = {
-            "selected_text": selected_text,
-            "comment": comment,
-            "context_before": context_before,
-            "context_after": context_after,
-            "article_title": article_title,
-            "tone_style": template.get("tone_style") or "",
-            "forbidden_words": forbidden,
-            "materials": indexed_materials,
-        }
         try:
-            data = await self._call_json(
-                system_prompt, json.dumps(inputs, ensure_ascii=False), max_tokens=4000
+            bundle = build_revise_selection_prompt(
+                selected_text=selected_text,
+                comment=comment,
+                context_before=context_before,
+                context_after=context_after,
+                template=template,
+                materials=materials,
+                article_title=article_title,
             )
+            with _with_temperature(bundle.temperature):
+                data = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
             revised_text = data.get("revised_text")
             reason = data.get("reason")
             if not isinstance(revised_text, str) or not isinstance(reason, str):
@@ -1690,7 +1803,10 @@ class OpenAICompatibleLLMClient(LLMClient):
                 revised_text,
                 reason,
                 forbidden,
-                {f"[{material['ref_index']}]" for material in indexed_materials},
+                {
+                    f"[{index if (ref := material.get('ref_index')) is None else ref}]"
+                    for index, material in enumerate(materials or [], start=1)
+                },
             )
         except Exception as exc:
             if self.fallback_to_mock:
@@ -1715,28 +1831,12 @@ class OpenAICompatibleLLMClient(LLMClient):
         topic: dict[str, Any],
         materials: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        system_prompt = (
-            "你是 ContentForge 模板试写验证助手。请按给定模板骨架与风格约束，结合历史话题与真实素材生成试写预览，"
-            "严禁编造事实。严格返回 JSON 对象："
-            "{preview_title, preview_outline (字符串数组), preview_opening, alignment_note}。"
-        )
-        user_payload = {
-            "template": template,
-            "topic": topic,
-            "materials": [
-                {
-                    "ref_index": idx,
-                    "title": m.get("title"),
-                    "source_name": m.get("source_name"),
-                    "summary": _extract_snippet(m, 150),
-                }
-                for idx, m in enumerate(materials[:3], start=1)
-            ],
-        }
         try:
-            data = await self._call_json(
-                system_prompt, json.dumps(user_payload, ensure_ascii=False)
-            )
+            bundle = build_trial_preview_prompt(template, topic, materials)
+            with _with_temperature(bundle.temperature):
+                data = await self._call_json(
+                    bundle.system_prompt, bundle.user_prompt, max_tokens=bundle.max_tokens
+                )
             required = {"preview_title", "preview_outline", "preview_opening", "alignment_note"}
             if required.issubset(data.keys()):
                 return data

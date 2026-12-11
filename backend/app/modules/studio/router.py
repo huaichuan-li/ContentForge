@@ -26,6 +26,11 @@ router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 
 
+@router.get("/prompt-presets")
+def get_prompt_presets() -> dict[str, Any]:
+    return ok(service.get_prompt_presets())
+
+
 @router.get("/context")
 def get_studio_context(
     db: DbSession,

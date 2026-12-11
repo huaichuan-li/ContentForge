@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -17,6 +17,8 @@ class StudioGenerateRequest(BaseModel):
     template_id: int = Field(..., ge=1)
     personal_viewpoint: str = Field(default="", max_length=1000)
     variant_count: int = Field(default=3, ge=1, le=3)
+    length_preset: Literal["concise", "standard", "deep"] = "standard"
+    style_preset: Literal["balanced", "conversational", "sharp", "pragmatic"] = "balanced"
 
     @field_validator("personal_viewpoint")
     @classmethod
@@ -32,6 +34,8 @@ class StudioRegenerateRequest(BaseModel):
     instruction: str | None = Field(default=None, max_length=1000)
     material_ids: list[int] | None = Field(default=None)
     variant_count: int = Field(default=3, ge=1, le=3)
+    length_preset: Literal["concise", "standard", "deep"] = "standard"
+    style_preset: Literal["balanced", "conversational", "sharp", "pragmatic"] = "balanced"
 
     @field_validator("personal_viewpoint", "instruction")
     @classmethod

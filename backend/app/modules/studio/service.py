@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import inspect
 import re
 import uuid
 from datetime import datetime
@@ -13,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.draft_quality import evaluate_draft_quality
 from app.core.image_gen import (
     SUPPORTED_IMAGE_RATIOS,
     SUPPORTED_IMAGE_STYLES,
@@ -35,6 +37,7 @@ from app.core.models import (
     TopicMaterialLink,
     utcnow,
 )
+from app.core.prompts import PROMPT_PRESETS_META
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
 from app.modules.studio.schemas import (
     StudioAnnotationApplyAllRequest,
@@ -120,7 +123,9 @@ def _lock_article(
 def _find_variant(
     variants: list[dict[str, Any]], variant_id: str | None
 ) -> dict[str, Any] | None:
-    return next((variant for variant in variants if variant["id"] == variant_id), None)
+    if variant_id is None:
+        return None
+    return next((variant for variant in variants if variant.get("id") == variant_id), None)
 
 
 def _copy_variant_to_article(article: Article, variant: dict[str, Any]) -> None:
@@ -129,12 +134,69 @@ def _copy_variant_to_article(article: Article, variant: dict[str, Any]) -> None:
 
 
 def _save_variants(
-    db: Session, article_id: int, selected_variant_id: str, variants: list[dict[str, Any]]
+    db: Session,
+    article_id: int,
+    selected_variant_id: str | None,
+    variants: list[dict[str, Any]],
+    writing_controls: dict[str, str],
 ) -> None:
     _write_studio_state(
         db,
         _variants_key(article_id),
-        {"selected_variant_id": selected_variant_id, "items": variants},
+        {
+            "selected_variant_id": selected_variant_id,
+            "items": variants,
+            "writing_controls": writing_controls,
+        },
+    )
+
+
+def _writing_controls(state: dict[str, Any]) -> dict[str, str]:
+    stored_controls = state.get("writing_controls")
+    controls = stored_controls if isinstance(stored_controls, dict) else {}
+    return {
+        "length_preset": controls.get("length_preset") or "standard",
+        "style_preset": controls.get("style_preset") or "balanced",
+    }
+
+
+def _quality_report(
+    draft: dict[str, Any],
+    template: dict[str, Any] | None,
+    personal_viewpoint: str | None,
+    length_preset: str,
+    previous_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    stored_report = previous_report if isinstance(previous_report, dict) else {}
+    return evaluate_draft_quality(
+        title=draft["title"],
+        title_options=draft["title_options"],
+        outline=draft["outline"],
+        content_markdown=draft["content_markdown"],
+        citations=draft["citations"],
+        template=template,
+        personal_viewpoint=personal_viewpoint or "",
+        length_preset=length_preset,
+        forbidden_hits_scrubbed=stored_report.get("forbidden_hits_scrubbed", 0),
+    )
+
+
+def _quality_template(template: Template | None) -> dict[str, Any] | None:
+    if template is None:
+        return None
+    return {"forbidden_words": template.forbidden_words, "argument_slots": template.argument_slots}
+
+
+def _refresh_variant_quality(
+    db: Session, article: Article, variant: dict[str, Any], length_preset: str
+) -> None:
+    template = db.get(Template, article.template_id) if article.template_id is not None else None
+    variant["quality_report"] = _quality_report(
+        variant,
+        _quality_template(template),
+        article.personal_viewpoint,
+        length_preset,
+        variant.get("quality_report"),
     )
 
 
@@ -227,34 +289,41 @@ def _serialize_topic(
 
 
 def _serialize_article(db: Session, article: Article) -> dict[str, Any]:
-    variants = _read_studio_state(db, _variants_key(article.id))
+    state = _read_studio_state(db, _variants_key(article.id))
+    variants = _state_items(state)
+    selected_id = state.get("selected_variant_id")
+    selected = _find_variant(variants, selected_id) or {}
     topic_title: str | None = None
     if article.topic_id is not None:
         topic = db.get(TopicBriefing, article.topic_id)
         topic_title = topic.title if topic else None
 
-    template_name: str | None = None
-    template_category: str | None = None
-    if article.template_id is not None:
-        tpl = db.get(Template, article.template_id)
-        if tpl is not None:
-            template_name = tpl.name
-            template_category = tpl.category
-
-    return {
-        "id": article.id,
-        "topic_id": article.topic_id,
-        "template_id": article.template_id,
-        "topic_title": topic_title,
-        "template_name": template_name,
-        "template_category": template_category,
+    template = db.get(Template, article.template_id) if article.template_id is not None else None
+    draft = {
         "title": article.title,
         "title_options": list(article.title_options or []),
         "outline": list(article.outline or []),
         "content_markdown": article.content_markdown,
         "citations": list(article.citations or []),
-        "draft_variants": _state_items(variants),
-        "selected_variant_id": variants.get("selected_variant_id"),
+    }
+    return {
+        "id": article.id,
+        "topic_id": article.topic_id,
+        "template_id": article.template_id,
+        "topic_title": topic_title,
+        "template_name": template.name if template else None,
+        "template_category": template.category if template else None,
+        **draft,
+        "draft_variants": variants,
+        "selected_variant_id": selected_id,
+        "quality_report": _quality_report(
+            draft,
+            _quality_template(template),
+            article.personal_viewpoint,
+            _writing_controls(state)["length_preset"],
+            selected.get("quality_report"),
+        ),
+        "editorial_plan": selected.get("editorial_plan"),
         "annotations": _state_items(_read_studio_state(db, _annotations_key(article.id))),
         "personal_viewpoint": article.personal_viewpoint,
         "status": article.status,
@@ -301,9 +370,9 @@ def _normalize_citations(
                 {
                     "ref_index": int(item.get("ref_index") or idx),
                     "material_id": item.get("material_id"),
-                    "title": str(item.get("title") or f"参考素材 {idx}"),
+                    "title": str(item.get("title", f"参考素材 {idx}") or ""),
                     "url": str(item.get("url") or ""),
-                    "source_name": str(item.get("source_name") or "原始素材"),
+                    "source_name": str(item.get("source_name", "原始素材") or ""),
                     "snippet": str(item.get("snippet") or ""),
                 }
             )
@@ -332,6 +401,8 @@ async def _generate_variants(
     instruction: str | None = None,
     variant_count: int,
     fallback_title: str,
+    length_preset: str,
+    style_preset: str,
 ) -> list[dict[str, Any]]:
     client = get_llm_client()
     generate_variants = getattr(client, "generate_draft_variants", None)
@@ -348,12 +419,27 @@ async def _generate_variants(
         getattr(generate_variants, "__func__", None) in _BUILTIN_VARIANT_METHODS
         and getattr(client.generate_draft, "__func__", None) not in _BUILTIN_DRAFT_METHODS
     )
-    if variant_count == 1 and (not callable(generate_variants) or legacy_override):
-        draft = await client.generate_draft(**args)
+    single_draft = not callable(generate_variants) or (variant_count == 1 and legacy_override)
+    generate = client.generate_draft if single_draft else generate_variants
+    parameters = inspect.signature(generate).parameters
+    accepts_kwargs = any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
+    )
+    for name, value in {"length_preset": length_preset, "style_preset": style_preset}.items():
+        param = parameters.get(name)
+        if accepts_kwargs or (
+            param is not None
+            and param.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY
+            )
+        ):
+            args[name] = value
+    if single_draft:
+        draft = await generate(**args)
         label, angle_summary = DRAFT_VARIANT_ANGLES[0]
         drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
     else:
-        drafts = await generate_variants(**args, variant_count=variant_count)
+        drafts = await generate(**args, variant_count=variant_count)
     if not drafts:
         raise HTTPException(status_code=502, detail="模型未返回可用的稿件方案")
 
@@ -365,21 +451,30 @@ async def _generate_variants(
             if str(option).strip()
         ]
         title = str(draft.get("title") or (title_options[0] if title_options else fallback_title)).strip()
-        variants.append(
-            {
-                "id": draft["id"],
-                "label": draft["label"],
-                "angle_summary": draft["angle_summary"],
-                "title": title,
-                "title_options": title_options or [title],
-                "outline": [
-                    str(item).strip() for item in (draft.get("outline") or []) if str(item).strip()
-                ],
-                "content_markdown": str(draft.get("content_markdown") or "").strip(),
-                "citations": _normalize_citations(draft.get("citations"), materials),
-            }
+        editorial_plan = draft.get("editorial_plan")
+        variant = {
+            "id": draft["id"],
+            "label": draft["label"],
+            "angle_summary": draft["angle_summary"],
+            "title": title,
+            "title_options": title_options or [title],
+            "outline": [str(item).strip() for item in (draft.get("outline") or []) if str(item).strip()],
+            "content_markdown": str(draft.get("content_markdown") or "").strip(),
+            "citations": _normalize_citations(draft.get("citations"), materials),
+            "editorial_plan": editorial_plan if isinstance(editorial_plan, dict) else None,
+        }
+        report = draft.get("quality_report")
+        variant["quality_report"] = (
+            report if isinstance(report, dict) else _quality_report(
+                variant, template, personal_viewpoint, length_preset
+            )
         )
+        variants.append(variant)
     return variants
+
+
+def get_prompt_presets() -> dict[str, Any]:
+    return PROMPT_PRESETS_META
 
 
 def get_studio_context(
@@ -502,6 +597,7 @@ async def generate_article_draft(
         "one_line_summary": topic.one_line_summary,
         "why_worth_writing": topic.why_worth_writing,
     }
+    writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
@@ -509,6 +605,7 @@ async def generate_article_draft(
         personal_viewpoint=payload.personal_viewpoint,
         variant_count=payload.variant_count,
         fallback_title=topic.title,
+        **writing_controls,
     )
     selected = variants[0]
 
@@ -532,7 +629,7 @@ async def generate_article_draft(
     topic.updated_at = now
 
     db.flush()
-    _save_variants(db, article.id, selected["id"], variants)
+    _save_variants(db, article.id, selected["id"], variants, writing_controls)
     db.commit()
     db.refresh(article)
     return _serialize_article(db, article)
@@ -606,6 +703,7 @@ async def regenerate_article_draft(
     )
     instruction = payload.instruction or ""
 
+    writing_controls = {"length_preset": payload.length_preset, "style_preset": payload.style_preset}
     variants = await _generate_variants(
         topic=topic_dict,
         materials=materials,
@@ -614,6 +712,7 @@ async def regenerate_article_draft(
         instruction=instruction,
         variant_count=payload.variant_count,
         fallback_title=article.title,
+        **writing_controls,
     )
     selected = variants[0]
     article = _lock_article(db, article_id, original_updated_at)
@@ -623,7 +722,7 @@ async def regenerate_article_draft(
     article.generation_count = (article.generation_count or 1) + 1
     article.updated_at = utcnow()
 
-    _save_variants(db, article.id, selected["id"], variants)
+    _save_variants(db, article.id, selected["id"], variants, writing_controls)
     _write_studio_state(db, _annotations_key(article.id), {"items": []})
     db.commit()
     db.refresh(article)
@@ -647,7 +746,9 @@ def save_article_edits(
     selected = _find_variant(variants, selected_id)
     if selected is not None:
         selected.update({field: getattr(article, field) for field in _VARIANT_EDIT_FIELDS})
-        _save_variants(db, article_id, selected["id"], variants)
+        writing_controls = _writing_controls(state)
+        _refresh_variant_quality(db, article, selected, writing_controls["length_preset"])
+        _save_variants(db, article_id, selected["id"], variants, writing_controls)
     db.commit()
     db.refresh(article)
     return _serialize_article(db, article)
@@ -663,15 +764,17 @@ def select_article_variant(
     if target is None:
         raise HTTPException(status_code=404, detail=f"稿件方案 {payload.variant_id} 不存在")
 
+    writing_controls = _writing_controls(state)
     selected = _find_variant(variants, state.get("selected_variant_id"))
     if selected is not None:
         for field in _VARIANT_EDIT_FIELDS:
             edit = getattr(payload, f"current_{field}")
             selected[field] = getattr(article, field) if edit is None else edit
+        _refresh_variant_quality(db, article, selected, writing_controls["length_preset"])
 
     _copy_variant_to_article(article, target)
     article.updated_at = utcnow()
-    _save_variants(db, article_id, target["id"], variants)
+    _save_variants(db, article_id, target["id"], variants, writing_controls)
     db.commit()
     return _serialize_article(db, article)
 
@@ -839,7 +942,9 @@ def _persist_annotation_revisions(
         article.content_markdown = content_markdown
     if target is not None:
         target["content_markdown"] = content_markdown
-        _save_variants(db, article_id, active_variant_id, variants)
+        writing_controls = _writing_controls(variant_state)
+        _refresh_variant_quality(db, article, target, writing_controls["length_preset"])
+        _save_variants(db, article_id, active_variant_id, variants, writing_controls)
     article.updated_at = utcnow()
     _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
     db.commit()
