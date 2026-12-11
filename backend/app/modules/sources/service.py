@@ -238,20 +238,54 @@ def serialize_source(
     }
 
 
-def serialize_material(material: Material) -> dict[str, Any]:
+def serialize_material(
+    material: Material,
+    *,
+    include_content: bool = True,
+    content_length: int | None = None,
+) -> dict[str, Any]:
+    raw_content = material.content if include_content else ""
+    measured_len = (
+        int(content_length) if content_length is not None else len(material.content or "")
+    )
     return {
         "id": material.id,
         "source_id": material.source_id,
         "title": material.title,
         "url": material.url,
         "summary": material.summary,
-        "content": material.content,
+        "content": raw_content,
+        "content_length": measured_len,
         "source_name": material.source_name,
         "tags": list(material.tags or []),
         "published_at": material.published_at.isoformat() if material.published_at else None,
         "fetched_at": material.fetched_at.isoformat() if material.fetched_at else None,
         "is_manual": material.is_manual,
     }
+
+
+def _serialize_material_row(row: Any) -> dict[str, Any]:
+    return {
+        "id": int(row.id),
+        "source_id": row.source_id,
+        "title": row.title,
+        "url": row.url,
+        "summary": row.summary,
+        "content": "",
+        "content_length": int(row.content_length or 0),
+        "source_name": row.source_name,
+        "tags": list(row.tags or []),
+        "published_at": row.published_at.isoformat() if row.published_at else None,
+        "fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
+        "is_manual": bool(row.is_manual),
+    }
+
+
+def get_material(db: Session, material_id: int) -> dict[str, Any]:
+    material = db.get(Material, material_id)
+    if material is None:
+        raise HTTPException(status_code=404, detail=f"原始素材 #{material_id} 不存在")
+    return serialize_material(material, include_content=True)
 
 
 def _get_source_material_counts(db: Session) -> dict[int, int]:
@@ -369,7 +403,7 @@ def list_sources(
         )
 
     counts_map = _get_source_material_counts(db)
-    health_map = state_store.get_all_source_health()
+    health_map = state_store.get_all_source_health(db=db)
     now = _utcnow()
     return [
         serialize_source(
@@ -419,7 +453,7 @@ def update_source(db: Session, source_id: int, payload: SourceUpdate) -> dict[st
     db.commit()
     db.refresh(source)
     mat_count = _get_single_source_material_count(db, source.id)
-    health = state_store.get_source_health(source.id)
+    health = state_store.get_source_health(source.id, db=db)
     return serialize_source(source, material_count=mat_count, health=health)
 
 
@@ -442,7 +476,7 @@ def toggle_source(db: Session, source_id: int) -> dict[str, Any]:
     db.commit()
     db.refresh(source)
     mat_count = _get_single_source_material_count(db, source.id)
-    health = state_store.get_source_health(source.id)
+    health = state_store.get_source_health(source.id, db=db)
     return serialize_source(source, material_count=mat_count, health=health)
 
 
@@ -677,7 +711,7 @@ async def fetch_source(
     if source is None:
         raise HTTPException(status_code=404, detail=f"订阅源 #{source_id} 不存在")
 
-    prev_health = state_store.get_source_health(source.id) or {}
+    prev_health = state_store.get_source_health(source.id, db=db) or {}
     t0 = time.perf_counter()
     raw_items, fetch_mode, error_message, http_meta = await _fetch_feed_items(
         source,
@@ -749,7 +783,7 @@ async def _fetch_source_batch(
     scope: str = "all",
 ) -> dict[str, Any]:
     batch_t0 = time.perf_counter()
-    health_map = state_store.get_all_source_health()
+    health_map = state_store.get_all_source_health(db=db)
 
     # Phase 1: Concurrent network fetches (bounded by Semaphore(5))
     fetched_batch = await _fetch_raw_feeds_concurrently(sources, health_map)
@@ -873,11 +907,13 @@ sources_scheduler.register_runner(_scheduled_fetch_due_runner)
 
 
 def get_health_summary(db: Session) -> dict[str, Any]:
-    """Return per-RSS health counts and latest 30 fetch run logs."""
+    """Return per-RSS health counts, material pool total, and latest 30 fetch run logs."""
     rss_sources = list(
         db.scalars(select(Source).where(Source.source_type == "rss")).all()
     )
-    health_map = state_store.get_all_source_health()
+    total_materials = int(db.scalar(select(func.count(Material.id))) or 0)
+    state = state_store.load_state(db=db)
+    health_map = state["source_health"]
 
     healthy_count = 0
     failing_count = 0
@@ -894,10 +930,11 @@ def get_health_summary(db: Session) -> dict[str, Any]:
 
     return {
         "total_rss": len(rss_sources),
+        "total_materials": total_materials,
         "healthy_count": healthy_count,
         "failing_count": failing_count,
         "untested_count": untested_count,
-        "recent_runs": state_store.get_fetch_history(),
+        "recent_runs": list(state["fetch_history"]),
     }
 
 
@@ -1056,17 +1093,61 @@ def list_materials(
     hours: int | None = None,
     only_manual: bool = False,
     limit: int = 100,
+    include_content: bool = True,
 ) -> list[dict[str, Any]]:
+    has_tag_filter = bool(tag and tag.strip())
+    has_q_filter = bool(q and q.strip())
+    dialect_name = db.bind.dialect.name if db.bind is not None else "sqlite"
+    pushdown_hours = hours is not None and dialect_name != "sqlite"
+
+    if not include_content and not has_tag_filter and not has_q_filter:
+        proj_stmt = select(
+            Material.id,
+            Material.source_id,
+            Material.title,
+            Material.url,
+            Material.summary,
+            Material.source_name,
+            Material.tags,
+            Material.published_at,
+            Material.fetched_at,
+            Material.is_manual,
+            func.length(Material.content).label("content_length"),
+        )
+        if source_id is not None:
+            proj_stmt = proj_stmt.where(Material.source_id == source_id)
+        if only_manual:
+            proj_stmt = proj_stmt.where(Material.is_manual.is_(True))
+        if pushdown_hours and hours is not None:
+            cutoff = _utcnow() - timedelta(hours=hours)
+            proj_stmt = proj_stmt.where(Material.fetched_at >= cutoff)
+        proj_stmt = proj_stmt.order_by(Material.fetched_at.desc(), Material.id.desc())
+        if hours is None or pushdown_hours:
+            proj_stmt = proj_stmt.limit(limit)
+
+        proj_rows = list(db.execute(proj_stmt).all())
+        if hours is not None and not pushdown_hours:
+            cutoff = _utcnow() - timedelta(hours=hours)
+            proj_rows = [
+                row
+                for row in proj_rows
+                if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff
+            ][:limit]
+        return [_serialize_material_row(row) for row in proj_rows]
+
     stmt = select(Material)
     if source_id is not None:
         stmt = stmt.where(Material.source_id == source_id)
     if only_manual:
         stmt = stmt.where(Material.is_manual.is_(True))
+    if pushdown_hours and hours is not None:
+        cutoff = _utcnow() - timedelta(hours=hours)
+        stmt = stmt.where(Material.fetched_at >= cutoff)
 
     stmt = stmt.order_by(Material.fetched_at.desc(), Material.id.desc())
     rows = list(db.scalars(stmt).all())
 
-    if hours is not None:
+    if hours is not None and not pushdown_hours:
         cutoff = _utcnow() - timedelta(hours=hours)
         rows = [row for row in rows if (_as_utc(row.fetched_at) or _utcnow()) >= cutoff]
 
@@ -1090,7 +1171,9 @@ def list_materials(
             or any(needle in str(t).lower() for t in (row.tags or []))
         ]
 
-    return [serialize_material(row) for row in rows[:limit]]
+    return [
+        serialize_material(row, include_content=include_content) for row in rows[:limit]
+    ]
 
 
 def _score_manual_relevance(title: str, content: str, tags: list[str]) -> int:

@@ -34,6 +34,7 @@ interface MaterialPoolTabProps {
   allSources: EnrichedSource[];
   availableTags: string[];
   loading: boolean;
+  loadingMaterialId?: number | null;
   searchQuery: string;
   sourceFilterId: string;
   selectedTag: string;
@@ -47,6 +48,7 @@ interface MaterialPoolTabProps {
   onHoursChange: (hours: number | null) => void;
   onResetFilters: () => void;
   onOpenManualModal: () => void;
+  onExpandMaterial?: (material: Material) => void;
   onEditMaterial: (material: Material) => void;
   onEnrichMaterial: (material: Material) => void;
   onDeleteMaterial: (material: Material) => void;
@@ -58,6 +60,7 @@ export function MaterialPoolTab({
   allSources,
   availableTags,
   loading,
+  loadingMaterialId = null,
   searchQuery,
   sourceFilterId,
   selectedTag,
@@ -71,6 +74,7 @@ export function MaterialPoolTab({
   onHoursChange,
   onResetFilters,
   onOpenManualModal,
+  onExpandMaterial,
   onEditMaterial,
   onEnrichMaterial,
   onDeleteMaterial,
@@ -227,6 +231,8 @@ export function MaterialPoolTab({
             const isConverting = convertingMaterialId === item.id;
             const isDeleting = deletingMaterialId === item.id;
             const isEnriching = enrichingMaterialId === item.id;
+            const isFetchingDetail = loadingMaterialId === item.id;
+            const contentChars = item.content_length ?? item.content.length;
             const rowBusy = isConverting || isDeleting || isEnriching;
 
             return (
@@ -240,7 +246,7 @@ export function MaterialPoolTab({
                         </Badge>
                         <span className="inline-flex items-center gap-1 rounded-full border border-[#e5e3de] bg-[#faf8f5] px-2 py-0.5 text-[11px] tabular-nums text-[#72706b]">
                           <FileText className="h-3 w-3 text-[#92918b]" />
-                          正文 {item.content.length} 字
+                          正文 {contentChars} 字
                         </span>
                         {item.url ? (
                           <span className="text-[12px] text-[#92918b]">
@@ -320,7 +326,7 @@ export function MaterialPoolTab({
 
                   {isExpanded ? (
                     <div className="whitespace-pre-wrap rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3.5 text-[13px] leading-[1.6] text-[#27251e]">
-                      {item.content}
+                      {item.content || (isFetchingDetail ? '正在加载原文正文…' : item.summary)}
                     </div>
                   ) : null}
 
@@ -349,10 +355,16 @@ export function MaterialPoolTab({
                       </div>
                     </div>
 
-                    {item.content && item.content.length > (item.summary?.length ?? 0) ? (
+                    {contentChars > (item.summary?.length ?? 0) ? (
                       <button
                         type="button"
-                        onClick={() => setExpandedMaterialId(isExpanded ? null : item.id)}
+                        onClick={() => {
+                          const nextExpanded = !isExpanded;
+                          setExpandedMaterialId(nextExpanded ? item.id : null);
+                          if (nextExpanded && !item.content && onExpandMaterial) {
+                            onExpandMaterial(item);
+                          }
+                        }}
                         className="text-[12px] font-medium text-[#27251e] hover:text-[#016a71]"
                       >
                         {isExpanded ? '收起正文摘录' : '展开原文摘录'}

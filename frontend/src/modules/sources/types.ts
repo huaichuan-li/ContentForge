@@ -81,6 +81,7 @@ export interface FetchRunHistoryItem {
 
 export interface SourceHealthSummary {
   total_rss: number;
+  total_materials?: number;
   healthy_count: number;
   failing_count: number;
   untested_count: number;
@@ -185,6 +186,7 @@ export interface ListMaterialsParams {
   tag?: string;
   hours?: number | null;
   onlyManual?: boolean;
+  includeContent?: boolean;
 }
 
 export interface RecommendedFeedPreset {

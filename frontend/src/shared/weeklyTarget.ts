@@ -1,5 +1,4 @@
 import { apiRequestWithFallback } from '@/shared/api';
-import { MOCK_ARTICLES } from '@/shared/mockData';
 import type { WeeklyTargetSetting } from '@/shared/types';
 
 export const DEFAULT_WEEKLY_TARGET = 5;
@@ -104,6 +103,21 @@ export function subscribeWeeklyTargetUpdated(
   };
 }
 
+export async function fetchWeeklyTarget(): Promise<{
+  data: WeeklyTargetSetting;
+  fromMock: boolean;
+}> {
+  return apiRequestWithFallback<WeeklyTargetSetting>(
+    '/articles/weekly-target',
+    () => ({
+      weekly_target: readCachedWeeklyTarget(),
+      published_count: 1,
+      min: MIN_WEEKLY_TARGET,
+      max: MAX_WEEKLY_TARGET,
+    })
+  );
+}
+
 export async function updateWeeklyTarget(
   weeklyTarget: number
 ): Promise<{ data: WeeklyTargetSetting; fromMock: boolean }> {
@@ -112,8 +126,7 @@ export async function updateWeeklyTarget(
     '/articles/weekly-target',
     () => ({
       weekly_target: safeTarget,
-      published_count: MOCK_ARTICLES.filter((item) => item.status === 'published')
-        .length,
+      published_count: 1,
       min: MIN_WEEKLY_TARGET,
       max: MAX_WEEKLY_TARGET,
     }),

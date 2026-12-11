@@ -113,7 +113,7 @@ async def cron_fetch_due_sources(
 @router.get("/scheduler/status")
 async def get_scheduler_status(db: DbSession) -> dict[str, Any]:
     """Return built-in periodic fetch scheduler status (auto-resumes if persisted enabled)."""
-    sources_scheduler.ensure_started_if_enabled()
+    sources_scheduler.ensure_started_if_enabled(db=db)
     return ok(service.get_scheduler_status(db))
 
 
@@ -141,6 +141,7 @@ def list_materials(
     hours: Annotated[int | None, Query(ge=1, le=720)] = None,
     only_manual: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    include_content: Annotated[bool, Query()] = True,
 ) -> dict[str, Any]:
     """List raw materials from the deduplicated pool with search, tag & time filters."""
     return ok(
@@ -152,8 +153,18 @@ def list_materials(
             hours=hours,
             only_manual=only_manual,
             limit=limit,
+            include_content=include_content,
         )
     )
+
+
+@router.get("/materials/{material_id}")
+def get_material(
+    material_id: int,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Retrieve full detail (including full content) for a single raw material."""
+    return ok(service.get_material(db, material_id))
 
 
 @router.post("/materials/parse-url")

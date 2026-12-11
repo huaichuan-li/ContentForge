@@ -17,6 +17,8 @@ import type {
 export interface ArticleFilterParams {
   status?: ArticleStatus | '';
   templateId?: number | null;
+  includeContent?: boolean;
+  limit?: number;
 }
 
 export interface PublishBackfillPayload {
@@ -112,6 +114,10 @@ export async function fetchArticlesList(
   if (filters.templateId != null) {
     search.set('template_id', String(filters.templateId));
   }
+  if (filters.limit != null) {
+    search.set('limit', String(filters.limit));
+  }
+  search.set('include_content', filters.includeContent === true ? 'true' : 'false');
   const qs = search.toString();
   const path = qs ? `/articles?${qs}` : '/articles';
   return apiRequestWithFallback<ArticleListResult>(path, () =>
@@ -130,7 +136,7 @@ export async function fetchWeeklyReview(
   fallbackArticles?: Article[],
 ): Promise<{ data: WeeklyReviewGroup[]; fromMock: boolean }> {
   return apiRequestWithFallback<WeeklyReviewGroup[]>(
-    '/articles/weekly-review',
+    '/articles/weekly-review?include_content=false',
     () => buildFallbackWeeklyReview(fallbackArticles),
   );
 }

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.models import Article, RuntimeKV, Template, TopicBriefing, utcnow
 from app.core.responses import ArticleStatus, SelfRating
@@ -103,17 +103,24 @@ def set_weekly_target(db: Session, target: int) -> dict[str, int]:
     return get_weekly_target_info(db)
 
 
-def _enrich_articles(db: Session, articles: list[Article]) -> list[dict[str, Any]]:
+def _enrich_articles_with_templates(
+    db: Session,
+    articles: list[Article],
+    *,
+    include_content: bool = True,
+) -> tuple[list[dict[str, Any]], dict[int, Template]]:
     if not articles:
-        return []
+        return [], {}
 
     topic_ids = {a.topic_id for a in articles if a.topic_id is not None}
     template_ids = {a.template_id for a in articles if a.template_id is not None}
 
     topic_title_map: dict[int, str] = {}
     if topic_ids:
-        topics = db.scalars(select(TopicBriefing).where(TopicBriefing.id.in_(topic_ids))).all()
-        topic_title_map = {t.id: t.title for t in topics}
+        topic_rows = db.execute(
+            select(TopicBriefing.id, TopicBriefing.title).where(TopicBriefing.id.in_(topic_ids))
+        ).all()
+        topic_title_map = {int(tid): title for tid, title in topic_rows}
 
     template_map: dict[int, Template] = {}
     if template_ids:
@@ -132,10 +139,10 @@ def _enrich_articles(db: Session, articles: list[Article]) -> list[dict[str, Any
                 "template_name": tpl.name if tpl else None,
                 "template_category": tpl.category if tpl else None,
                 "title": article.title,
-                "title_options": list(article.title_options or []),
-                "outline": list(article.outline or []),
-                "content_markdown": article.content_markdown,
-                "citations": list(article.citations or []),
+                "title_options": list(article.title_options or []) if include_content else [],
+                "outline": list(article.outline or []) if include_content else [],
+                "content_markdown": article.content_markdown if include_content else "",
+                "citations": list(article.citations or []) if include_content else [],
                 "personal_viewpoint": article.personal_viewpoint,
                 "status": article.status,
                 "publish_url": article.publish_url,
@@ -146,16 +153,40 @@ def _enrich_articles(db: Session, articles: list[Article]) -> list[dict[str, Any
                 "updated_at": article.updated_at.isoformat() if article.updated_at else None,
             }
         )
-    return enriched
+    return enriched, template_map
+
+
+def _enrich_articles(
+    db: Session,
+    articles: list[Article],
+    *,
+    include_content: bool = True,
+) -> list[dict[str, Any]]:
+    items, _ = _enrich_articles_with_templates(db, articles, include_content=include_content)
+    return items
+
+
+def _apply_article_content_defer(stmt: Any, include_content: bool) -> Any:
+    if include_content:
+        return stmt
+    return stmt.options(
+        defer(Article.title_options),
+        defer(Article.outline),
+        defer(Article.content_markdown),
+        defer(Article.citations),
+    )
 
 
 def list_articles(
     db: Session,
     status: str | None = None,
     template_id: int | None = None,
+    include_content: bool = True,
+    limit: int | None = None,
 ) -> dict[str, Any]:
-    stmt = select(Article)
-    if status and status.strip() and status.strip().lower() != "all":
+    stmt = _apply_article_content_defer(select(Article), include_content)
+    has_status_filter = bool(status and status.strip() and status.strip().lower() != "all")
+    if has_status_filter and status is not None:
         status_val = status.strip()
         if status_val not in {s.value for s in ArticleStatus}:
             raise HTTPException(status_code=400, detail=f"无效的稿件状态: {status_val}")
@@ -165,10 +196,16 @@ def list_articles(
         stmt = stmt.where(Article.template_id == template_id)
 
     stmt = stmt.order_by(Article.updated_at.desc(), Article.id.desc())
-    rows = list(db.scalars(stmt).all())
-    items = _enrich_articles(db, rows)
+    if limit is not None:
+        stmt = stmt.limit(limit)
 
-    published_count = _count_published_articles(db)
+    rows = list(db.scalars(stmt).all())
+    items = _enrich_articles(db, rows, include_content=include_content)
+
+    if not has_status_filter and template_id is None and limit is None:
+        published_count = sum(1 for row in rows if row.status == ArticleStatus.PUBLISHED.value)
+    else:
+        published_count = _count_published_articles(db)
 
     return {
         "items": items,
@@ -187,24 +224,18 @@ def get_article(db: Session, article_id: int) -> dict[str, Any]:
     return _enrich_articles(db, [article])[0]
 
 
-def get_weekly_review(db: Session) -> list[dict[str, Any]]:
+def get_weekly_review(db: Session, *, include_content: bool = True) -> list[dict[str, Any]]:
     """Lightweight weekly review grouped by template (strictly no heavy analytics dashboard)."""
-    published_rows = list(
-        db.scalars(
-            select(Article)
-            .where(Article.status == ArticleStatus.PUBLISHED.value)
-            .order_by(Article.updated_at.desc(), Article.id.desc())
-        ).all()
+    stmt = _apply_article_content_defer(
+        select(Article)
+        .where(Article.status == ArticleStatus.PUBLISHED.value)
+        .order_by(Article.updated_at.desc(), Article.id.desc()),
+        include_content,
     )
-    enriched_published = _enrich_articles(db, published_rows)
-
-    template_ids = {
-        art["template_id"] for art in enriched_published if art["template_id"] is not None
-    }
-    template_map: dict[int, Template] = {}
-    if template_ids:
-        templates = db.scalars(select(Template).where(Template.id.in_(template_ids))).all()
-        template_map = {tpl.id: tpl for tpl in templates}
+    published_rows = list(db.scalars(stmt).all())
+    enriched_published, template_map = _enrich_articles_with_templates(
+        db, published_rows, include_content=include_content
+    )
 
     grouped: dict[int | None, list[dict[str, Any]]] = {}
     for art in enriched_published:

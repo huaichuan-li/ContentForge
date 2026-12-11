@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -24,6 +26,7 @@ import {
   PillChip,
   SectionLabel,
 } from '@/shared/components/ui';
+import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import type {
   Article,
   ManualTopicPayload,
@@ -51,10 +54,7 @@ import {
 import { ManualTopicModal } from './ManualTopicModal';
 import { MergeTopicsModal } from './MergeTopicsModal';
 import { TopicCard } from './TopicCard';
-import {
-  TopicStrategyDrawer,
-  type StrategySavingMode,
-} from './TopicStrategyDrawer';
+import type { StrategySavingMode } from './TopicStrategyDrawer';
 import {
   formatChineseToday,
   getDeskFilterOptions,
@@ -68,6 +68,22 @@ import {
   type TopicRecommendationSort,
 } from './utils';
 
+const TopicStrategyDrawer = lazy(() =>
+  import('./TopicStrategyDrawer').then((mod) => ({
+    default: mod.TopicStrategyDrawer,
+  })),
+);
+
+const TOPICS_PAGE_CACHE_KEY = 'topics:page';
+
+interface TopicsPageCache {
+  topics: TopicBriefing[];
+  activeTemplates: Template[];
+  latestDraft: Article | null;
+  strategyState: TopicStrategyState | null;
+  isMockMode: boolean;
+}
+
 interface FeedbackState {
   variant: 'info' | 'success' | 'warning' | 'error';
   title?: string;
@@ -79,13 +95,19 @@ export function TopicsPage() {
   const navigate = useNavigate();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const [topics, setTopics] = useState<TopicBriefing[]>([]);
-  const [activeTemplates, setActiveTemplates] = useState<Template[]>([]);
-  const [latestDraft, setLatestDraft] = useState<Article | null>(null);
+  const cachedInit = getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY);
+
+  const [topics, setTopics] = useState<TopicBriefing[]>(() => cachedInit?.topics ?? []);
+  const [activeTemplates, setActiveTemplates] = useState<Template[]>(
+    () => cachedInit?.activeTemplates ?? [],
+  );
+  const [latestDraft, setLatestDraft] = useState<Article | null>(
+    () => cachedInit?.latestDraft ?? null,
+  );
   const [deskFilter, setDeskFilter] = useState<TopicDeskFilter>('writable');
   const [sortLens, setSortLens] = useState<TopicRecommendationSort>('balanced');
-  const [loading, setLoading] = useState(true);
-  const [isMockMode, setIsMockMode] = useState(false);
+  const [loading, setLoading] = useState(() => !cachedInit);
+  const [isMockMode, setIsMockMode] = useState(() => cachedInit?.isMockMode ?? false);
 
   // Hero quick-start input state
   const [heroText, setHeroText] = useState('');
@@ -108,28 +130,39 @@ export function TopicsPage() {
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'stay' | 'studio' | null>(null);
 
   // Scientific strategy & funnel drawer state
-  const [strategyState, setStrategyState] = useState<TopicStrategyState | null>(null);
+  const [strategyState, setStrategyState] = useState<TopicStrategyState | null>(
+    () => cachedInit?.strategyState ?? null,
+  );
   const [strategyDrawerOpen, setStrategyDrawerOpen] = useState(false);
   const [strategySavingMode, setStrategySavingMode] = useState<StrategySavingMode>(null);
 
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (opts?: { background?: boolean }) => {
+    const showLoading = !opts?.background && !getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY);
+    if (showLoading) {
+      setLoading(true);
+    }
     try {
       const [topicsRes, templatesRes, draftRes, strategyRes] = await Promise.all([
-        listTopics({ sortBy: sortLens }),
+        listTopics({ sortBy: 'balanced' }),
         listActiveTemplates(),
         fetchLatestDraft(),
         getTopicStrategy(),
       ]);
+      const mockMode = topicsRes.fromMock || templatesRes.fromMock || strategyRes.fromMock;
       setTopics(topicsRes.data);
       setActiveTemplates(templatesRes.data);
       setLatestDraft(draftRes.data);
       setStrategyState(strategyRes.data);
-      if (topicsRes.fromMock || templatesRes.fromMock || strategyRes.fromMock) {
-        setIsMockMode(true);
-      }
+      setIsMockMode(mockMode);
+      setCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY, {
+        topics: topicsRes.data,
+        activeTemplates: templatesRes.data,
+        latestDraft: draftRes.data,
+        strategyState: strategyRes.data,
+        isMockMode: mockMode,
+      });
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -139,10 +172,10 @@ export function TopicsPage() {
     } finally {
       setLoading(false);
     }
-  }, [sortLens]);
+  }, []);
 
   useEffect(() => {
-    void loadAll();
+    void loadAll({ background: Boolean(getCached<TopicsPageCache>(TOPICS_PAGE_CACHE_KEY)) });
   }, [loadAll]);
 
   // Auto-grow Hero textarea smoothly
@@ -218,6 +251,9 @@ export function TopicsPage() {
         recommendedTemplateId: heroTemplateId ? Number(heroTemplateId) : null,
       });
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('topics:');
+      invalidateCache('sources:');
+      invalidateCache('studio:');
       setHeroText('');
 
       if (res.mode === 'studio' && res.createdTopicId !== null) {
@@ -254,7 +290,10 @@ export function TopicsPage() {
     try {
       const res = await syncDueAndCluster();
       if (res.fromMock) setIsMockMode(true);
-      await loadAll();
+      invalidateCache('topics:');
+      invalidateCache('sources:');
+      invalidateCache('studio:');
+      await loadAll({ background: true });
       setDeskFilter('writable');
       const syncHint =
         res.fetchedInserted > 0 ? `先同步了 ${res.fetchedInserted} 条新素材，` : '';
@@ -279,6 +318,8 @@ export function TopicsPage() {
     try {
       const res = await updateTopic(topicId, patch);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('topics:');
+      invalidateCache('studio:');
       setTopics((prev) => prev.map((item) => (item.id === topicId ? res.data : item)));
       if (patch.status === 'ignored') {
         setSelectedForMerge((prev) => prev.filter((id) => id !== topicId));
@@ -327,7 +368,9 @@ export function TopicsPage() {
       setMergeModalOpen(false);
       setSelectedForMerge([]);
       setMergeMode(false);
-      await loadAll();
+      invalidateCache('topics:');
+      invalidateCache('studio:');
+      await loadAll({ background: true });
       setFeedback({
         variant: 'success',
         title: '选题已合并',
@@ -343,6 +386,8 @@ export function TopicsPage() {
     try {
       const res = await createManualTopic(payload);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('topics:');
+      invalidateCache('studio:');
       setManualModalOpen(false);
       setTopics((prev) => [res.data, ...prev]);
 
@@ -380,10 +425,12 @@ export function TopicsPage() {
         saved.data.presets,
       );
 
+      invalidateCache('topics:');
+      invalidateCache('studio:');
       if (rerun) {
         const res = await syncDueAndCluster();
         if (res.fromMock) setIsMockMode(true);
-        await loadAll();
+        await loadAll({ background: true });
         setDeskFilter('writable');
         setStrategyDrawerOpen(false);
         const syncHint =
@@ -396,7 +443,7 @@ export function TopicsPage() {
         return;
       }
 
-      await loadAll();
+      await loadAll({ background: true });
       setStrategyDrawerOpen(false);
       setFeedback({
         variant: 'success',
@@ -772,15 +819,19 @@ export function TopicsPage() {
         onConfirm={handleConfirmMerge}
       />
 
-      <TopicStrategyDrawer
-        open={strategyDrawerOpen}
-        strategyState={strategyState}
-        loading={loading}
-        savingMode={strategySavingMode}
-        onClose={() => setStrategyDrawerOpen(false)}
-        onSave={handleSaveStrategy}
-        onResetBalanced={handleResetBalancedStrategy}
-      />
+      {strategyDrawerOpen ? (
+        <Suspense fallback={null}>
+          <TopicStrategyDrawer
+            open={strategyDrawerOpen}
+            strategyState={strategyState}
+            loading={loading}
+            savingMode={strategySavingMode}
+            onClose={() => setStrategyDrawerOpen(false)}
+            onSave={handleSaveStrategy}
+            onResetBalanced={handleResetBalancedStrategy}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

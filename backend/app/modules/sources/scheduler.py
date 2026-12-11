@@ -71,11 +71,15 @@ class SourcesScheduler:
         self._last_run_summary: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
         self._fetch_due_callback: Callable[[Session], Awaitable[dict[str, Any]]] | None = None
-        self.reload_from_store()
+        self._hydrated: bool = False
 
-    def reload_from_store(self) -> None:
-        """Hydrate persisted scheduler state from disk."""
-        saved = state_store.load_scheduler_state()
+    def _ensure_hydrated(self, db: Session | None = None) -> None:
+        if not self._hydrated:
+            self.reload_from_store(db=db)
+
+    def reload_from_store(self, db: Session | None = None) -> None:
+        """Hydrate persisted scheduler state from disk or DB."""
+        saved = state_store.load_scheduler_state(db=db)
         self._enabled = bool(saved.get("enabled", False))
         try:
             tick = int(saved.get("tick_seconds", DEFAULT_TICK_SECONDS))
@@ -86,21 +90,25 @@ class SourcesScheduler:
         self._last_run_at = str(raw_last_run) if raw_last_run else None
         raw_summary = saved.get("last_run_summary")
         self._last_run_summary = dict(raw_summary) if isinstance(raw_summary, dict) else None
+        self._hydrated = True
 
-    def _persist(self) -> None:
+    def _persist(self, db: Session | None = None) -> None:
         state_store.save_scheduler_state(
             enabled=self._enabled,
             tick_seconds=self._tick_seconds,
             last_run_at=self._last_run_at,
             last_run_summary=self._last_run_summary,
+            db=db,
         )
 
     @property
     def enabled(self) -> bool:
+        self._ensure_hydrated()
         return self._enabled
 
     @property
     def tick_seconds(self) -> int:
+        self._ensure_hydrated()
         return self._tick_seconds
 
     def register_runner(
@@ -127,6 +135,7 @@ class SourcesScheduler:
 
     def get_status(self, db: Session | None = None) -> dict[str, Any]:
         """Return current scheduler state and count of due active RSS sources."""
+        self._ensure_hydrated(db=db)
         due_count = count_due_sources(db) if db is not None else 0
         return {
             "enabled": self._enabled,
@@ -178,8 +187,9 @@ class SourcesScheduler:
         if self._task is None or self._task.done():
             self._task = loop.create_task(self._loop(), name="contentforge-sources-scheduler")
 
-    def ensure_started_if_enabled(self) -> None:
+    def ensure_started_if_enabled(self, db: Session | None = None) -> None:
         """Resume the background loop after restart if enabled=True was persisted."""
+        self._ensure_hydrated(db=db)
         if self._enabled:
             self._start_task_if_loop_running()
 
@@ -192,12 +202,13 @@ class SourcesScheduler:
         persist: bool = True,
     ) -> dict[str, Any]:
         """Enable or disable periodic fetching and optionally update tick interval."""
+        self._ensure_hydrated(db=db)
         if tick_seconds is not None:
             self._tick_seconds = max(MIN_TICK_SECONDS, min(MAX_TICK_SECONDS, int(tick_seconds)))
 
         self._enabled = bool(enabled)
         if persist:
-            self._persist()
+            self._persist(db=db)
 
         if self._enabled:
             self._stop_task()

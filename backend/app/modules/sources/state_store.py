@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import tempfile
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import SessionLocal, ensure_initialized
@@ -21,8 +25,19 @@ MAX_FETCH_HISTORY = 30
 _DEFAULT_STATE_PATH = Path(__file__).resolve().parents[3] / "data" / "sources_state.json"
 _VERCEL_TMP_STATE_PATH = Path("/tmp/contentforge_sources_state.json")
 _RUNTIME_KV_KEY = "sources_state"
+_DB_CACHE_TTL_SECONDS = 5.0
 
 _LOCK = threading.RLock()
+_DB_STATE_CACHE: dict[str, Any] | None = None
+_DB_STATE_CACHE_TS: float = 0.0
+
+
+def clear_cache() -> None:
+    """Clear the short-lived in-process DB state cache."""
+    global _DB_STATE_CACHE, _DB_STATE_CACHE_TS
+    with _LOCK:
+        _DB_STATE_CACHE = None
+        _DB_STATE_CACHE_TS = 0.0
 
 
 def _utcnow() -> datetime:
@@ -98,20 +113,34 @@ def _normalize_state(raw: Any) -> dict[str, Any]:
     return state
 
 
-def load_state() -> dict[str, Any]:
+def load_state(db: Session | None = None) -> dict[str, Any]:
     """Load Module 1 runtime state safely, recovering gracefully if missing or corrupt."""
+    global _DB_STATE_CACHE, _DB_STATE_CACHE_TS
     with _LOCK:
         if _use_db_store():
+            if _DB_STATE_CACHE is not None and (
+                time.monotonic() - _DB_STATE_CACHE_TS
+            ) < _DB_CACHE_TTL_SECONDS:
+                return copy.deepcopy(_DB_STATE_CACHE)
+
             try:
-                ensure_initialized()
-                db = SessionLocal()
+                owns_session = db is None
+                if owns_session:
+                    ensure_initialized()
+                    session = SessionLocal()
+                else:
+                    session = db
                 try:
-                    row = db.get(RuntimeKV, _RUNTIME_KV_KEY)
-                    if row is None:
-                        return _default_state()
-                    return _normalize_state(row.value)
+                    row = session.get(RuntimeKV, _RUNTIME_KV_KEY)
+                    normalized = (
+                        _default_state() if row is None else _normalize_state(row.value)
+                    )
+                    _DB_STATE_CACHE = copy.deepcopy(normalized)
+                    _DB_STATE_CACHE_TS = time.monotonic()
+                    return normalized
                 finally:
-                    db.close()
+                    if owns_session:
+                        session.close()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to load sources state from DB: %s; using defaults", exc)
                 return _default_state()
@@ -128,26 +157,36 @@ def load_state() -> dict[str, Any]:
             return _default_state()
 
 
-def save_state(state: dict[str, Any]) -> None:
+def save_state(state: dict[str, Any], db: Session | None = None) -> None:
     """Atomically write Module 1 runtime state via DB RuntimeKV or sibling temp file."""
+    global _DB_STATE_CACHE, _DB_STATE_CACHE_TS
     normalized = _normalize_state(state)
     with _LOCK:
+        _DB_STATE_CACHE = None
+        _DB_STATE_CACHE_TS = 0.0
         if _use_db_store():
             try:
-                ensure_initialized()
-                db = SessionLocal()
+                owns_session = db is None
+                if owns_session:
+                    ensure_initialized()
+                    session = SessionLocal()
+                else:
+                    session = db
                 try:
                     now = _utcnow()
-                    row = db.get(RuntimeKV, _RUNTIME_KV_KEY)
+                    row = session.get(RuntimeKV, _RUNTIME_KV_KEY)
                     if row is None:
-                        db.add(RuntimeKV(key=_RUNTIME_KV_KEY, value=normalized, updated_at=now))
+                        session.add(RuntimeKV(key=_RUNTIME_KV_KEY, value=normalized, updated_at=now))
                     else:
                         row.value = normalized
                         row.updated_at = now
-                    db.commit()
+                    session.commit()
+                    _DB_STATE_CACHE = None
+                    _DB_STATE_CACHE_TS = 0.0
                     return
                 finally:
-                    db.close()
+                    if owns_session:
+                        session.close()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to persist sources state to DB: %s", exc)
                 return
@@ -179,8 +218,8 @@ def save_state(state: dict[str, Any]) -> None:
                     pass
 
 
-def load_scheduler_state() -> dict[str, Any]:
-    return dict(load_state()["scheduler"])
+def load_scheduler_state(db: Session | None = None) -> dict[str, Any]:
+    return dict(load_state(db=db)["scheduler"])
 
 
 def save_scheduler_state(
@@ -189,24 +228,25 @@ def save_scheduler_state(
     tick_seconds: int,
     last_run_at: str | None,
     last_run_summary: dict[str, Any] | None,
+    db: Session | None = None,
 ) -> None:
     with _LOCK:
-        state = load_state()
+        state = load_state(db=db)
         state["scheduler"] = {
             "enabled": bool(enabled),
             "tick_seconds": max(60, min(3600, int(tick_seconds))),
             "last_run_at": last_run_at,
             "last_run_summary": dict(last_run_summary) if last_run_summary else None,
         }
-        save_state(state)
+        save_state(state, db=db)
 
 
-def get_all_source_health() -> dict[str, dict[str, Any]]:
-    return dict(load_state()["source_health"])
+def get_all_source_health(db: Session | None = None) -> dict[str, dict[str, Any]]:
+    return dict(load_state(db=db)["source_health"])
 
 
-def get_source_health(source_id: int) -> dict[str, Any] | None:
-    health_map = load_state()["source_health"]
+def get_source_health(source_id: int, db: Session | None = None) -> dict[str, Any] | None:
+    health_map = load_state(db=db)["source_health"]
     entry = health_map.get(str(source_id))
     return dict(entry) if isinstance(entry, dict) else None
 
@@ -306,6 +346,9 @@ def remove_source_health(source_id: int) -> None:
             save_state(state)
 
 
-def get_fetch_history(limit: int = MAX_FETCH_HISTORY) -> list[dict[str, Any]]:
-    history = list(load_state()["fetch_history"])
+def get_fetch_history(
+    limit: int = MAX_FETCH_HISTORY,
+    db: Session | None = None,
+) -> list[dict[str, Any]]:
+    history = list(load_state(db=db)["fetch_history"])
     return history[:limit]

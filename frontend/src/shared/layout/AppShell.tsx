@@ -17,12 +17,12 @@ import {
   Rss,
   X,
 } from 'lucide-react';
-import { apiRequestWithFallback, checkBackendHealth } from '@/shared/api';
+import { preloadRoute } from '@/routes';
+import { checkBackendHealth } from '@/shared/api';
 import { SectionLabel } from '@/shared/components/ui';
-import { MOCK_ARTICLES } from '@/shared/mockData';
-import type { ArticleListResult } from '@/shared/types';
 import {
   clampWeeklyTarget,
+  fetchWeeklyTarget,
   MAX_WEEKLY_TARGET,
   MIN_WEEKLY_TARGET,
   parseWeeklyTargetInput,
@@ -62,20 +62,6 @@ interface HealthState {
 interface WeeklyGoalState {
   published: number;
   target: number;
-}
-
-function getFallbackArticles(): ArticleListResult {
-  const publishedCount = MOCK_ARTICLES.filter(
-    (item) => item.status === 'published'
-  ).length;
-  return {
-    items: MOCK_ARTICLES,
-    meta: {
-      total: MOCK_ARTICLES.length,
-      published_count: publishedCount,
-      weekly_target: readCachedWeeklyTarget(),
-    },
-  };
 }
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'contentforge:sidebar_collapsed';
@@ -123,13 +109,10 @@ export function AppShell({ children }: AppShellProps) {
     checking: true,
     online: false,
   });
-  const [weeklyGoal, setWeeklyGoal] = useState<WeeklyGoalState>(() => {
-    const fallback = getFallbackArticles();
-    return {
-      published: fallback.meta.published_count,
-      target: fallback.meta.weekly_target,
-    };
-  });
+  const [weeklyGoal, setWeeklyGoal] = useState<WeeklyGoalState>(() => ({
+    published: 0,
+    target: readCachedWeeklyTarget(),
+  }));
   const [editingTarget, setEditingTarget] = useState(false);
   const [draftTargetInput, setDraftTargetInput] = useState<string>(() =>
     String(readCachedWeeklyTarget())
@@ -175,21 +158,18 @@ export function AppShell({ children }: AppShellProps) {
 
   useEffect(() => {
     let active = true;
-    void apiRequestWithFallback<ArticleListResult>(
-      '/articles',
-      getFallbackArticles
-    )
+    void fetchWeeklyTarget()
       .then(({ data, fromMock }) => {
         if (!active) return;
         const target =
-          data.meta.weekly_target > 0
-            ? clampWeeklyTarget(data.meta.weekly_target)
+          data.weekly_target > 0
+            ? clampWeeklyTarget(data.weekly_target)
             : readCachedWeeklyTarget();
-        if (!fromMock && data.meta.weekly_target > 0) {
+        if (!fromMock && data.weekly_target > 0) {
           writeCachedWeeklyTarget(target);
         }
         setWeeklyGoal({
-          published: data.meta.published_count,
+          published: data.published_count,
           target,
         });
       })
@@ -199,7 +179,7 @@ export function AppShell({ children }: AppShellProps) {
     return () => {
       active = false;
     };
-  }, [location.pathname]);
+  }, []);
 
   useEffect(() => {
     return subscribeWeeklyTargetUpdated((detail) => {
@@ -309,6 +289,8 @@ export function AppShell({ children }: AppShellProps) {
         <NavLink
           to={item.to}
           onClick={() => setMobileMenuOpen(false)}
+          onMouseEnter={() => preloadRoute(item.to)}
+          onFocus={() => preloadRoute(item.to)}
           className={({ isActive }) =>
             [
               'flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[16px] leading-[1.5] font-normal transition-colors',
@@ -344,6 +326,8 @@ export function AppShell({ children }: AppShellProps) {
           to={item.to}
           title={item.label}
           aria-label={item.label}
+          onMouseEnter={() => preloadRoute(item.to)}
+          onFocus={() => preloadRoute(item.to)}
           className={({ isActive }) =>
             [
               'flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors',

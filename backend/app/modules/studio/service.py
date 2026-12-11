@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.core.image_gen import (
     SUPPORTED_IMAGE_RATIOS,
     SUPPORTED_IMAGE_STYLES,
     SUPPORTED_IMAGE_USAGES,
+    get_image_config_status,
     get_image_generator_client,
     is_safe_image_url,
 )
@@ -200,19 +201,46 @@ def _refresh_variant_quality(
     )
 
 
-def _serialize_material(material: Material) -> dict[str, Any]:
+def _serialize_material(
+    material: Material,
+    *,
+    include_content: bool = True,
+    content_length: int | None = None,
+) -> dict[str, Any]:
+    raw_content = material.content if include_content else ""
+    measured_len = (
+        int(content_length) if content_length is not None else len(material.content or "")
+    )
     return {
         "id": material.id,
         "source_id": material.source_id,
         "title": material.title,
         "url": material.url,
         "summary": material.summary,
-        "content": material.content,
+        "content": raw_content,
+        "content_length": measured_len,
         "source_name": material.source_name,
         "tags": list(material.tags or []),
         "published_at": material.published_at.isoformat() if material.published_at else None,
         "fetched_at": material.fetched_at.isoformat() if material.fetched_at else None,
         "is_manual": material.is_manual,
+    }
+
+
+def _serialize_recent_material_row(row: Any) -> dict[str, Any]:
+    return {
+        "id": int(row.id),
+        "source_id": row.source_id,
+        "title": row.title,
+        "url": row.url,
+        "summary": row.summary,
+        "content": "",
+        "content_length": int(row.content_length or 0),
+        "source_name": row.source_name,
+        "tags": list(row.tags or []),
+        "published_at": row.published_at.isoformat() if row.published_at else None,
+        "fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
+        "is_manual": bool(row.is_manual),
     }
 
 
@@ -261,10 +289,18 @@ def _serialize_topic(
     db: Session,
     topic: TopicBriefing,
     linked_materials: list[Material],
+    *,
+    template_map: dict[int, Template] | None = None,
 ) -> dict[str, Any]:
     rec_tpl_name: str | None = None
     if topic.recommended_template_id is not None:
-        rec_tpl = db.get(Template, topic.recommended_template_id)
+        rec_tpl = (
+            template_map.get(topic.recommended_template_id)
+            if template_map is not None
+            else None
+        )
+        if rec_tpl is None:
+            rec_tpl = db.get(Template, topic.recommended_template_id)
         rec_tpl_name = rec_tpl.name if rec_tpl else None
 
     return {
@@ -288,17 +324,31 @@ def _serialize_topic(
     }
 
 
-def _serialize_article(db: Session, article: Article) -> dict[str, Any]:
+def _serialize_article(
+    db: Session,
+    article: Article,
+    *,
+    preloaded_topic: TopicBriefing | None = None,
+    template_map: dict[int, Template] | None = None,
+) -> dict[str, Any]:
     state = _read_studio_state(db, _variants_key(article.id))
     variants = _state_items(state)
     selected_id = state.get("selected_variant_id")
     selected = _find_variant(variants, selected_id) or {}
     topic_title: str | None = None
     if article.topic_id is not None:
-        topic = db.get(TopicBriefing, article.topic_id)
-        topic_title = topic.title if topic else None
+        if preloaded_topic is not None and preloaded_topic.id == article.topic_id:
+            topic_title = preloaded_topic.title
+        else:
+            topic = db.get(TopicBriefing, article.topic_id)
+            topic_title = topic.title if topic else None
 
-    template = db.get(Template, article.template_id) if article.template_id is not None else None
+    template: Template | None = None
+    if article.template_id is not None:
+        if template_map is not None:
+            template = template_map.get(article.template_id)
+        if template is None:
+            template = db.get(Template, article.template_id)
     draft = {
         "title": article.title,
         "title_options": list(article.title_options or []),
@@ -481,6 +531,8 @@ def get_studio_context(
     db: Session,
     topic_id: int | None = None,
     article_id: int | None = None,
+    *,
+    include_recent_content: bool = True,
 ) -> dict[str, Any]:
     active_templates = list(
         db.scalars(
@@ -489,7 +541,8 @@ def get_studio_context(
             .order_by(Template.id.asc())
         ).all()
     )
-    active_template_ids = {tpl.id for tpl in active_templates}
+    active_templates_by_id = {tpl.id: tpl for tpl in active_templates}
+    active_template_ids = set(active_templates_by_id)
 
     article: Article | None = None
     if article_id is not None:
@@ -523,27 +576,57 @@ def get_studio_context(
                 cited_ids.append(cite["material_id"])
     cited_materials = _fetch_materials_ordered(db, cited_ids)
 
-    recent_materials = list(
-        db.scalars(
-            select(Material)
-            .order_by(Material.fetched_at.desc(), Material.id.desc())
-            .limit(20)
-        ).all()
-    )
-
-    available_materials: list[Material] = []
+    serialized_materials: list[dict[str, Any]] = []
     seen_mat_ids: set[int] = set()
-    for mat in [*linked_materials, *cited_materials, *recent_materials]:
+    for mat in [*linked_materials, *cited_materials]:
         if mat.id not in seen_mat_ids:
             seen_mat_ids.add(mat.id)
-            available_materials.append(mat)
+            serialized_materials.append(_serialize_material(mat, include_content=True))
+
+    if include_recent_content:
+        recent_materials = list(
+            db.scalars(
+                select(Material)
+                .order_by(Material.fetched_at.desc(), Material.id.desc())
+                .limit(20)
+            ).all()
+        )
+        for mat in recent_materials:
+            if mat.id not in seen_mat_ids:
+                seen_mat_ids.add(mat.id)
+                serialized_materials.append(_serialize_material(mat, include_content=True))
+    else:
+        recent_rows = list(
+            db.execute(
+                select(
+                    Material.id,
+                    Material.source_id,
+                    Material.title,
+                    Material.url,
+                    Material.summary,
+                    Material.source_name,
+                    Material.tags,
+                    Material.published_at,
+                    Material.fetched_at,
+                    Material.is_manual,
+                    func.length(Material.content).label("content_length"),
+                )
+                .order_by(Material.fetched_at.desc(), Material.id.desc())
+                .limit(20)
+            ).all()
+        )
+        for row in recent_rows:
+            rid = int(row.id)
+            if rid not in seen_mat_ids:
+                seen_mat_ids.add(rid)
+                serialized_materials.append(_serialize_recent_material_row(row))
 
     if cited_materials:
         selected_material_ids = [m.id for m in cited_materials]
     elif linked_materials:
         selected_material_ids = [m.id for m in linked_materials]
     else:
-        selected_material_ids = [m.id for m in available_materials[:3]]
+        selected_material_ids = [int(m["id"]) for m in serialized_materials[:3]]
 
     recommended_template_id: int | None = None
     if article is not None and article.template_id in active_template_ids:
@@ -554,12 +637,29 @@ def get_studio_context(
         recommended_template_id = active_templates[0].id
 
     return {
-        "topic": _serialize_topic(db, topic, linked_materials) if topic is not None else None,
-        "available_materials": [_serialize_material(m) for m in available_materials],
+        "topic": (
+            _serialize_topic(
+                db, topic, linked_materials, template_map=active_templates_by_id
+            )
+            if topic is not None
+            else None
+        ),
+        "available_materials": serialized_materials,
         "selected_material_ids": selected_material_ids,
         "active_templates": [_serialize_template(t) for t in active_templates],
         "recommended_template_id": recommended_template_id,
-        "article": _serialize_article(db, article) if article is not None else None,
+        "article": (
+            _serialize_article(
+                db,
+                article,
+                preloaded_topic=topic,
+                template_map=active_templates_by_id,
+            )
+            if article is not None
+            else None
+        ),
+        "image_config": get_image_config_status(),
+        "images": _load_article_images(db, article.id) if article is not None else [],
     }
 
 
@@ -1276,10 +1376,7 @@ def _image_kv_key(article_id: int) -> str:
     return f"studio_images:{article_id}"
 
 
-def list_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
-    """Return previously generated AI images associated with an article."""
-    if db.get(Article, article_id) is None:
-        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+def _load_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
     row = db.get(RuntimeKV, _image_kv_key(article_id))
     if row is None or not isinstance(row.value, dict):
         return []
@@ -1287,6 +1384,13 @@ def list_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
     if not isinstance(raw_items, list):
         return []
     return [dict(item) for item in raw_items if isinstance(item, dict)][:MAX_IMAGES_PER_ARTICLE]
+
+
+def list_article_images(db: Session, article_id: int) -> list[dict[str, Any]]:
+    """Return previously generated AI images associated with an article."""
+    if db.get(Article, article_id) is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    return _load_article_images(db, article_id)
 
 
 def _save_article_image_record(db: Session, article_id: int, record: dict[str, Any]) -> None:

@@ -18,6 +18,8 @@ interface SourceTracePaneProps {
   activeRefIndex: number | null;
   highlightToken: number;
   embedded?: boolean;
+  loadingMaterialId?: number | null;
+  onExpandMaterial?: (material: Material) => void;
   onToggleMaterial: (materialId: number) => void;
   onSelectLinkedOnly: () => void;
   onClearActiveRef: () => void;
@@ -42,6 +44,8 @@ export function SourceTracePane({
   activeRefIndex,
   highlightToken,
   embedded = false,
+  loadingMaterialId = null,
+  onExpandMaterial,
   onToggleMaterial,
   onSelectLinkedOnly,
   onClearActiveRef,
@@ -99,7 +103,14 @@ export function SourceTracePane({
       : availableMaterials;
 
   const toggleExpand = (id: number) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    const nextExpanded = !expandedIds[id];
+    setExpandedIds((prev) => ({ ...prev, [id]: nextExpanded }));
+    if (nextExpanded && onExpandMaterial) {
+      const mat = availableMaterials.find((item) => item.id === id);
+      if (mat && !mat.content && (mat.content_length ?? 0) > 0) {
+        onExpandMaterial(mat);
+      }
+    }
   };
 
   return (
@@ -293,7 +304,10 @@ export function SourceTracePane({
 
                       <p className="mt-2 text-[13px] font-normal leading-[1.55] text-[#72706b]">
                         {isExpanded
-                          ? material.content || material.summary
+                          ? material.content ||
+                            (loadingMaterialId === material.id
+                              ? '正在加载完整正文…'
+                              : material.summary)
                           : material.summary || material.content.slice(0, 130)}
                       </p>
 
@@ -317,7 +331,7 @@ export function SourceTracePane({
                           )}
                         </div>
 
-                        {material.content && material.content.length > 100 && (
+                        {(material.content_length ?? material.content.length) > 100 && (
                           <button
                             type="button"
                             onClick={() => toggleExpand(material.id)}

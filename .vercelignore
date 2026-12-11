@@ -1,0 +1,9 @@
+# Keep non-runtime documentation and local artifacts out of Vercel deployments
+ContentForge-全流程与子流程图解.pdf
+docs/images/
+backend/data/
+backend/tests/
+frontend/dist/
+**/__pycache__/
+*.pyc
+.pytest_cache/

@@ -36,9 +36,17 @@ def get_studio_context(
     db: DbSession,
     topic_id: Annotated[int | None, Query()] = None,
     article_id: Annotated[int | None, Query()] = None,
+    include_recent_content: Annotated[bool, Query()] = True,
 ) -> dict[str, Any]:
     """Load active templates, resolved topic, reference materials, and optional article."""
-    return ok(service.get_studio_context(db, topic_id=topic_id, article_id=article_id))
+    return ok(
+        service.get_studio_context(
+            db,
+            topic_id=topic_id,
+            article_id=article_id,
+            include_recent_content=include_recent_content,
+        )
+    )
 
 
 @router.post("/generate")

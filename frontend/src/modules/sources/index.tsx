@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
   Activity,
   AlertCircle,
@@ -47,6 +48,7 @@ import {
   fetchDueSources,
   fetchSourceNow,
   getHealthSummary,
+  getMaterialDetail,
   getSchedulerStatus,
   listMaterials,
   listSources,
@@ -88,15 +90,36 @@ interface FeedbackState {
   actionMaterial?: Material;
 }
 
+const SOURCES_BASE_CACHE_KEY = 'sources:base';
+const SOURCES_MATERIALS_CACHE_KEY = 'sources:materials';
+
+interface SourcesBaseCache {
+  allSources: EnrichedSource[];
+  sources: EnrichedSource[];
+  schedulerStatus: SchedulerStatus | null;
+  healthSummary: SourceHealthSummary | null;
+  isMockMode: boolean;
+}
+
+interface SourcesMaterialsCache {
+  materials: Material[];
+  knownTags: string[];
+  isMockMode: boolean;
+}
+
 export function SourcesPage() {
   const navigate = useNavigate();
+  const cachedBase = getCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY);
+  const cachedMaterials = getCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('sources');
 
   // Tab 1: 订阅源列表 + 筛选排序
-  const [allSources, setAllSources] = useState<EnrichedSource[]>([]);
-  const [sources, setSources] = useState<EnrichedSource[]>([]);
-  const [loadingSources, setLoadingSources] = useState(true);
+  const [allSources, setAllSources] = useState<EnrichedSource[]>(
+    () => cachedBase?.allSources ?? [],
+  );
+  const [sources, setSources] = useState<EnrichedSource[]>(() => cachedBase?.sources ?? []);
+  const [loadingSources, setLoadingSources] = useState(() => !cachedBase);
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourceTypeFilter, setSourceTypeFilter] = useState<SourceType | 'all'>('all');
   const [sourceActiveFilter, setSourceActiveFilter] = useState<'all' | 'active' | 'inactive'>(
@@ -105,12 +128,14 @@ export function SourcesPage() {
   const [sourceSortBy, setSourceSortBy] = useState<SourceSortBy>('id');
 
   // 健康概览 & 最近抓取日志
-  const [healthSummary, setHealthSummary] = useState<SourceHealthSummary | null>(null);
+  const [healthSummary, setHealthSummary] = useState<SourceHealthSummary | null>(
+    () => cachedBase?.healthSummary ?? null,
+  );
   const [logsExpanded, setLogsExpanded] = useState(false);
 
   // Tab 2: 原始素材池 + 多维筛选
-  const [materials, setMaterials] = useState<Material[]>([]);
-  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [materials, setMaterials] = useState<Material[]>(() => cachedMaterials?.materials ?? []);
+  const [knownTags, setKnownTags] = useState<string[]>(() => cachedMaterials?.knownTags ?? []);
   const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [materialSearch, setMaterialSearch] = useState('');
   const [materialSourceFilterId, setMaterialSourceFilterId] = useState<string>('all');
@@ -118,12 +143,18 @@ export function SourcesPage() {
   const [materialHoursFilter, setMaterialHoursFilter] = useState<number | null>(null);
 
   // 调度器状态
-  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
-  const [loadingScheduler, setLoadingScheduler] = useState(true);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(
+    () => cachedBase?.schedulerStatus ?? null,
+  );
+  const [loadingScheduler, setLoadingScheduler] = useState(() => !cachedBase);
   const [togglingScheduler, setTogglingScheduler] = useState(false);
 
   // 动作 loading 状态
-  const [isMockMode, setIsMockMode] = useState(false);
+  const [isMockMode, setIsMockMode] = useState(
+    () => cachedBase?.isMockMode || cachedMaterials?.isMockMode || false,
+  );
+  const [loadingMaterialId, setLoadingMaterialId] = useState<number | null>(null);
+  const [editingMaterialLoading, setEditingMaterialLoading] = useState(false);
   const [fetchingAll, setFetchingAll] = useState(false);
   const [fetchingDue, setFetchingDue] = useState(false);
   const [fetchingSourceId, setFetchingSourceId] = useState<number | null>(null);
@@ -149,14 +180,47 @@ export function SourcesPage() {
   // 反馈与抓取明细汇总
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [fetchSummary, setFetchSummary] = useState<FetchSummaryState | null>(null);
+  const sourceFilterKeyRef = useRef('all|all||id');
+  const materialFilterKeyRef = useRef('all|||null');
+  const materialsLoadedOnceRef = useRef(false);
 
-  const loadAllSourcesSummary = useCallback(async () => {
+  const loadBaseData = useCallback(async (opts?: { background?: boolean }) => {
+    const hasCache = Boolean(getCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY));
+    if (!opts?.background && !hasCache) {
+      setLoadingSources(true);
+      setLoadingScheduler(true);
+    }
     try {
-      const res = await listSources();
-      setAllSources(res.data);
-      if (res.fromMock) setIsMockMode(true);
-    } catch {
-      // Filtered query handles user-facing error reporting.
+      const [sourcesRes, schedRes, healthRes] = await Promise.all([
+        listSources(),
+        getSchedulerStatus(),
+        getHealthSummary(),
+      ]);
+      const mockMode = sourcesRes.fromMock || schedRes.fromMock || healthRes.fromMock;
+      setAllSources(sourcesRes.data);
+      if (sourceFilterKeyRef.current === 'all|all||id') {
+        setSources(sourcesRes.data);
+      }
+      setSchedulerStatus(schedRes.data);
+      setHealthSummary(healthRes.data);
+      if (mockMode) setIsMockMode(true);
+
+      setCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY, {
+        allSources: sourcesRes.data,
+        sources: sourcesRes.data,
+        schedulerStatus: schedRes.data,
+        healthSummary: healthRes.data,
+        isMockMode: mockMode,
+      });
+    } catch (err) {
+      setFeedback({
+        variant: 'error',
+        title: '加载订阅源失败',
+        message: err instanceof Error ? err.message : '请检查本地服务状态',
+      });
+    } finally {
+      setLoadingSources(false);
+      setLoadingScheduler(false);
     }
   }, []);
 
@@ -194,99 +258,161 @@ export function SourcesPage() {
     }
   }, []);
 
-  const loadScheduler = useCallback(async () => {
-    setLoadingScheduler(true);
-    try {
-      const res = await getSchedulerStatus();
-      setSchedulerStatus(res.data);
-      if (res.fromMock) setIsMockMode(true);
-    } catch {
-      // Non-blocking: scheduler bar stays interactive with safe defaults.
-    } finally {
-      setLoadingScheduler(false);
-    }
-  }, []);
-
   const parsedMaterialSourceId = useMemo(() => {
     if (materialSourceFilterId === 'all' || materialSourceFilterId === 'manual') return null;
     const numeric = Number(materialSourceFilterId);
     return Number.isNaN(numeric) ? null : numeric;
   }, [materialSourceFilterId]);
 
-  const loadMaterials = useCallback(async () => {
-    setLoadingMaterials(true);
-    try {
-      const res = await listMaterials({
-        sourceId: parsedMaterialSourceId,
-        q: materialSearch,
-        tag: materialTagFilter || undefined,
-        hours: materialHoursFilter,
-        onlyManual: materialSourceFilterId === 'manual',
-      });
-      setMaterials(res.data);
-      if (res.fromMock) setIsMockMode(true);
+  const loadMaterials = useCallback(
+    async (opts?: { background?: boolean }) => {
+      const filterKey = `${materialSourceFilterId}|${materialSearch}|${materialTagFilter}|${String(materialHoursFilter)}`;
+      const isDefault = filterKey === 'all|||null';
+      const hasCache = isDefault && Boolean(getCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY));
+      if (!opts?.background && !hasCache) {
+        setLoadingMaterials(true);
+      }
+      try {
+        const res = await listMaterials({
+          sourceId: parsedMaterialSourceId,
+          q: materialSearch,
+          tag: materialTagFilter || undefined,
+          hours: materialHoursFilter,
+          onlyManual: materialSourceFilterId === 'manual',
+          includeContent: false,
+        });
+        setMaterials(res.data);
+        if (res.fromMock) setIsMockMode(true);
 
-      setKnownTags((prev) => {
-        const next = new Set(prev);
+        const nextTagsSet = new Set<string>(knownTags);
         for (const item of res.data) {
           for (const tag of item.tags) {
-            if (tag.trim()) next.add(tag.trim());
+            if (tag.trim()) nextTagsSet.add(tag.trim());
           }
         }
-        return Array.from(next);
-      });
-    } catch (err) {
-      setFeedback({
-        variant: 'error',
-        title: '加载原始素材池失败',
-        message: err instanceof Error ? err.message : '请检查本地服务状态',
-      });
-    } finally {
-      setLoadingMaterials(false);
+        const nextTags = Array.from(nextTagsSet);
+        setKnownTags(nextTags);
+
+        if (isDefault) {
+          setCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY, {
+            materials: res.data,
+            knownTags: nextTags,
+            isMockMode: res.fromMock,
+          });
+        }
+      } catch (err) {
+        setFeedback({
+          variant: 'error',
+          title: '加载原始素材池失败',
+          message: err instanceof Error ? err.message : '请检查本地服务状态',
+        });
+      } finally {
+        setLoadingMaterials(false);
+      }
+    },
+    [
+      parsedMaterialSourceId,
+      materialSearch,
+      materialTagFilter,
+      materialHoursFilter,
+      materialSourceFilterId,
+      knownTags,
+    ],
+  );
+
+  useEffect(() => {
+    void loadBaseData({ background: Boolean(getCached<SourcesBaseCache>(SOURCES_BASE_CACHE_KEY)) });
+  }, [loadBaseData]);
+
+  useEffect(() => {
+    const nextKey = `${sourceTypeFilter}|${sourceActiveFilter}|${sourceSearch}|${sourceSortBy}`;
+    if (nextKey === sourceFilterKeyRef.current) {
+      return;
     }
-  }, [
-    parsedMaterialSourceId,
-    materialSearch,
-    materialTagFilter,
-    materialHoursFilter,
-    materialSourceFilterId,
-  ]);
-
-  useEffect(() => {
-    void loadAllSourcesSummary();
-    void loadScheduler();
-    void loadHealthSummary();
-  }, [loadAllSourcesSummary, loadScheduler, loadHealthSummary]);
-
-  useEffect(() => {
+    sourceFilterKeyRef.current = nextKey;
     const timer = window.setTimeout(() => {
       void loadFilteredSources();
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [loadFilteredSources]);
+  }, [sourceTypeFilter, sourceActiveFilter, sourceSearch, sourceSortBy, loadFilteredSources]);
 
   useEffect(() => {
+    if (activeTab !== 'materials') {
+      return;
+    }
+    const nextKey = `${materialSourceFilterId}|${materialSearch}|${materialTagFilter}|${String(materialHoursFilter)}`;
+    const isDefault = nextKey === 'all|||null';
+    if (!materialsLoadedOnceRef.current && isDefault) {
+      materialsLoadedOnceRef.current = true;
+      materialFilterKeyRef.current = nextKey;
+      void loadMaterials({
+        background: Boolean(getCached<SourcesMaterialsCache>(SOURCES_MATERIALS_CACHE_KEY)),
+      });
+      return;
+    }
+    materialsLoadedOnceRef.current = true;
+    materialFilterKeyRef.current = nextKey;
     const timer = window.setTimeout(() => {
       void loadMaterials();
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [loadMaterials]);
+  }, [
+    activeTab,
+    materialSourceFilterId,
+    materialSearch,
+    materialTagFilter,
+    materialHoursFilter,
+    loadMaterials,
+  ]);
 
   const refreshAllData = useCallback(async () => {
+    invalidateCache('sources:');
+    invalidateCache('topics:');
+    invalidateCache('studio:');
     await Promise.all([
-      loadAllSourcesSummary(),
-      loadFilteredSources(),
-      loadMaterials(),
-      loadScheduler(),
-      loadHealthSummary(),
+      loadBaseData({ background: true }),
+      ...(sourceFilterKeyRef.current !== 'all|all||id' ? [loadFilteredSources()] : []),
+      ...(activeTab === 'materials' || materialsLoadedOnceRef.current
+        ? [loadMaterials({ background: true })]
+        : []),
     ]);
-  }, [
-    loadAllSourcesSummary,
-    loadFilteredSources,
-    loadMaterials,
-    loadScheduler,
-    loadHealthSummary,
-  ]);
+  }, [loadBaseData, loadFilteredSources, loadMaterials, activeTab]);
+
+  const ensureMaterialFullContent = useCallback(async (material: Material): Promise<Material> => {
+    if (material.content && material.content.length > 0) {
+      return material;
+    }
+    if ((material.content_length ?? 0) === 0) {
+      return material;
+    }
+    setLoadingMaterialId(material.id);
+    try {
+      const res = await getMaterialDetail(material.id);
+      if (res.fromMock) setIsMockMode(true);
+      setMaterials((prev) =>
+        prev.map((item) => (item.id === material.id ? res.data : item)),
+      );
+      return res.data;
+    } finally {
+      setLoadingMaterialId((prev) => (prev === material.id ? null : prev));
+    }
+  }, []);
+
+  const handleOpenEditMaterial = useCallback(
+    async (material: Material) => {
+      setEditingMaterial(material);
+      if (!material.content && (material.content_length ?? 0) > 0) {
+        setEditingMaterialLoading(true);
+        try {
+          const full = await ensureMaterialFullContent(material);
+          setEditingMaterial((curr) => (curr && curr.id === material.id ? full : curr));
+        } finally {
+          setEditingMaterialLoading(false);
+        }
+      }
+    },
+    [ensureMaterialFullContent],
+  );
 
   const stats = useMemo(() => {
     const base = allSources.length > 0 ? allSources : sources;
@@ -301,16 +427,30 @@ export function SourcesPage() {
     ).length;
     const fallbackUntested = Math.max(rssSources.length - fallbackHealthy - fallbackFailing, 0);
 
+    const totalMaterialsCount =
+      materials.length > 0 && !materialSearch.trim() && materialSourceFilterId === 'all' && !materialTagFilter && materialHoursFilter === null
+        ? materials.length
+        : (healthSummary?.total_materials ?? materials.length);
+
     return {
       totalSources: base.length,
       activeCount,
       rssCount: rssSources.length,
-      totalMaterials: materials.length,
+      totalMaterials: totalMaterialsCount,
       healthyCount: healthSummary?.healthy_count ?? fallbackHealthy,
       failingCount: healthSummary?.failing_count ?? fallbackFailing,
       untestedCount: healthSummary?.untested_count ?? fallbackUntested,
     };
-  }, [allSources, sources, materials, healthSummary]);
+  }, [
+    allSources,
+    sources,
+    materials.length,
+    materialSearch,
+    materialSourceFilterId,
+    materialTagFilter,
+    materialHoursFilter,
+    healthSummary,
+  ]);
 
   const hasSourceFilters = Boolean(
     sourceSearch.trim() ||
@@ -442,12 +582,7 @@ export function SourcesPage() {
         });
       }
       setSourceModalOpen(false);
-      await Promise.all([
-        loadAllSourcesSummary(),
-        loadFilteredSources(),
-        loadScheduler(),
-        loadHealthSummary(),
-      ]);
+      await refreshAllData();
     } finally {
       setSavingSource(false);
     }
@@ -465,12 +600,7 @@ export function SourcesPage() {
         variant: 'info',
         message: `已删除订阅源「${source.name}」`,
       });
-      await Promise.all([
-        loadAllSourcesSummary(),
-        loadFilteredSources(),
-        loadScheduler(),
-        loadHealthSummary(),
-      ]);
+      await refreshAllData();
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -490,12 +620,7 @@ export function SourcesPage() {
         variant: 'info',
         message: `订阅源「${source.name}」已切换为${res.data.is_active ? '启用' : '停用'}`,
       });
-      await Promise.all([
-        loadAllSourcesSummary(),
-        loadFilteredSources(),
-        loadScheduler(),
-        loadHealthSummary(),
-      ]);
+      await refreshAllData();
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -551,12 +676,7 @@ export function SourcesPage() {
   };
 
   const handleOpmlImported = (result: OpmlImportResult) => {
-    void Promise.all([
-      loadAllSourcesSummary(),
-      loadFilteredSources(),
-      loadScheduler(),
-      loadHealthSummary(),
-    ]);
+    void refreshAllData();
     if (result.imported_count > 0) {
       setFeedback({
         variant: 'success',
@@ -607,6 +727,9 @@ export function SourcesPage() {
     try {
       const res = await updateMaterial(materialId, payload);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('sources:');
+      invalidateCache('studio:');
+      invalidateCache('topics:');
       setMaterials((prev) => prev.map((item) => (item.id === materialId ? res.data : item)));
       setEditingMaterial(null);
       setFeedback({
@@ -614,7 +737,7 @@ export function SourcesPage() {
         title: '素材补料已保存',
         message: `已更新「${res.data.title}」的正文与元数据（正文共 ${res.data.content.length} 字）。`,
       });
-      await loadMaterials();
+      await loadMaterials({ background: true });
     } finally {
       setSavingMaterial(false);
     }
@@ -625,6 +748,9 @@ export function SourcesPage() {
     try {
       const res = await enrichMaterialContent(material.id);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('sources:');
+      invalidateCache('studio:');
+      invalidateCache('topics:');
       setMaterials((prev) =>
         prev.map((item) => (item.id === material.id ? res.data.material : item)),
       );
@@ -667,12 +793,15 @@ export function SourcesPage() {
     try {
       const res = await deleteMaterial(material.id);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('sources:');
+      invalidateCache('topics:');
+      invalidateCache('studio:');
       setMaterials((prev) => prev.filter((item) => item.id !== material.id));
       setFeedback({
         variant: 'info',
         message: `已从原始素材池移除「${material.title}」`,
       });
-      await Promise.all([loadAllSourcesSummary(), loadFilteredSources()]);
+      await loadBaseData({ background: true });
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -1282,6 +1411,7 @@ export function SourcesPage() {
           allSources={allSources.length > 0 ? allSources : sources}
           availableTags={knownTags}
           loading={loadingMaterials}
+          loadingMaterialId={loadingMaterialId}
           searchQuery={materialSearch}
           sourceFilterId={materialSourceFilterId}
           selectedTag={materialTagFilter}
@@ -1295,7 +1425,8 @@ export function SourcesPage() {
           onHoursChange={setMaterialHoursFilter}
           onResetFilters={handleResetMaterialFilters}
           onOpenManualModal={() => setManualModalOpen(true)}
-          onEditMaterial={(material) => setEditingMaterial(material)}
+          onExpandMaterial={(material) => void ensureMaterialFullContent(material)}
+          onEditMaterial={(material) => void handleOpenEditMaterial(material)}
           onEnrichMaterial={(material) => void handleEnrichMaterial(material)}
           onDeleteMaterial={(material) => void handleDeleteMaterial(material)}
           onConvertToTopic={(material) => void handleConvertMaterialToTopic(material)}
@@ -1327,6 +1458,7 @@ export function SourcesPage() {
       <EditMaterialModal
         open={editingMaterial !== null}
         material={editingMaterial}
+        loadingContent={editingMaterialLoading}
         submitting={savingMaterial}
         onClose={() => setEditingMaterial(null)}
         onSubmit={handleSaveMaterialEdit}

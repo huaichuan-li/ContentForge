@@ -944,6 +944,7 @@ export async function listMaterials(
   if (params?.onlyManual) {
     search.set('only_manual', 'true');
   }
+  search.set('include_content', params?.includeContent === true ? 'true' : 'false');
   const queryStr = search.toString();
   const path = queryStr ? `/sources/materials?${queryStr}` : '/sources/materials';
 
@@ -1022,6 +1023,21 @@ export async function parseWebpageUrl(url: string): Promise<ApiResult<ParseUrlRe
     {
       method: 'POST',
       body: JSON.stringify({ url }),
+    },
+  );
+}
+
+export async function getMaterialDetail(
+  materialId: number,
+): Promise<ApiResult<Material>> {
+  return apiRequestWithFallback<Material>(
+    `/sources/materials/${materialId}`,
+    () => {
+      const found = getMockMaterials().find((item) => item.id === materialId);
+      if (!found) {
+        throw new Error(`未找到 ID 为 ${materialId} 的素材`);
+      }
+      return { ...found, tags: [...found.tags] };
     },
   );
 }

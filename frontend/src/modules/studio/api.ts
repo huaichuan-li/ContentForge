@@ -706,6 +706,7 @@ function buildFallbackDraftArticle(
 export async function fetchStudioContext(params: {
   topicId?: number | null;
   articleId?: number | null;
+  includeRecentContent?: boolean;
 }): Promise<{ data: StudioContext; fromMock: boolean }> {
   const search = new URLSearchParams();
   if (params.topicId != null) {
@@ -714,6 +715,10 @@ export async function fetchStudioContext(params: {
   if (params.articleId != null) {
     search.set('article_id', String(params.articleId));
   }
+  search.set(
+    'include_recent_content',
+    params.includeRecentContent === true ? 'true' : 'false',
+  );
   const qs = search.toString();
   const path = qs ? `/studio/context?${qs}` : '/studio/context';
   return apiRequestWithFallback<StudioContext>(path, () =>
@@ -725,7 +730,16 @@ export async function fetchTopicsForStudio(): Promise<{
   data: TopicBriefing[];
   fromMock: boolean;
 }> {
-  return apiRequestWithFallback<TopicBriefing[]>('/topics', () => MOCK_TOPICS);
+  return apiRequestWithFallback<TopicBriefing[]>('/topics?lite=true', () => MOCK_TOPICS);
+}
+
+export async function fetchStudioMaterialDetail(
+  materialId: number,
+): Promise<{ data: Material | null; fromMock: boolean }> {
+  return apiRequestWithFallback<Material | null>(
+    `/sources/materials/${materialId}`,
+    () => MOCK_MATERIALS.find((item) => item.id === materialId) ?? null,
+  );
 }
 
 export async function generateStudioDraft(

@@ -53,6 +53,7 @@ export interface Material {
   url: string;
   summary: string;
   content: string;
+  content_length?: number;
   source_name: string;
   tags: string[];
   published_at: string | null;
@@ -378,6 +379,8 @@ export interface StudioContext {
   active_templates: Template[];
   recommended_template_id: number | null;
   article: Article | null;
+  image_config?: StudioImageConfig;
+  images?: StudioGeneratedImage[];
 }
 
 export interface WeChatExportResult {

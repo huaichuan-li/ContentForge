@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getCached, invalidateCache, setCached } from '@/shared/cache';
+import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
 import {
   ArrowLeft,
   Check,
@@ -31,6 +33,7 @@ import {
   type ArticleAnnotation,
   type ArticleStatus,
   type Material,
+  type StudioContext,
   type StudioGeneratedImage,
   type StudioImageConfig,
   type Template,
@@ -48,6 +51,7 @@ import {
   fetchStudioArticleImages,
   fetchStudioContext,
   fetchStudioImageConfig,
+  fetchStudioMaterialDetail,
   fetchTopicsForStudio,
   generateStudioDraft,
   generateStudioImage,
@@ -102,6 +106,35 @@ const STYLE_PRESET_OPTIONS: Array<{
 
 const EMPTY_ANNOTATIONS: ArticleAnnotation[] = [];
 
+interface StudioPageCache {
+  ctx: StudioContext;
+  topics: TopicBriefing[];
+  imageConfig: StudioImageConfig | null;
+  images: StudioGeneratedImage[];
+  fromMock: boolean;
+}
+
+function makeStudioCacheKey(topicId: number | null, articleId: number | null): string {
+  return `studio:ctx:${topicId ?? 'none'}:${articleId ?? 'none'}`;
+}
+
+function resolveDefaultTemplateId(
+  strictlyActive: Template[],
+  article: Article | null,
+  recommendedTemplateId: number | null,
+): number | null {
+  return (
+    (article?.template_id && strictlyActive.some((t) => t.id === article.template_id)
+      ? article.template_id
+      : null) ??
+    (recommendedTemplateId && strictlyActive.some((t) => t.id === recommendedTemplateId)
+      ? recommendedTemplateId
+      : null) ??
+    strictlyActive[0]?.id ??
+    null
+  );
+}
+
 function parsePositiveInt(raw: string | null): number | null {
   if (!raw) return null;
   const num = Number(raw);
@@ -115,34 +148,71 @@ export function StudioPage() {
   const queryTopicId = parsePositiveInt(searchParams.get('topicId'));
   const queryArticleId = parsePositiveInt(searchParams.get('articleId'));
   const focusMode = searchParams.get('focus') === '1';
-
-  const [loading, setLoading] = useState<boolean>(true);
-  const [fromMock, setFromMock] = useState<boolean>(false);
-  const [allTopics, setAllTopics] = useState<TopicBriefing[]>([]);
-  const [topic, setTopic] = useState<TopicBriefing | null>(null);
-  const [availableMaterials, setAvailableMaterials] = useState<Material[]>([]);
-  const [selectedMaterialIds, setSelectedMaterialIds] = useState<number[]>([]);
-  const [activeTemplates, setActiveTemplates] = useState<Template[]>([]);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(
-    null,
+  const initialCache = getCached<StudioPageCache>(
+    makeStudioCacheKey(queryTopicId, queryArticleId),
   );
-  const [recommendedTemplateId, setRecommendedTemplateId] = useState<
-    number | null
-  >(null);
-  const [personalViewpoint, setPersonalViewpoint] = useState<string>('');
+  const initialArticle = initialCache?.ctx.article ?? null;
+  const initialStrictlyActive = useMemo(
+    () =>
+      (initialCache?.ctx.active_templates ?? []).filter(
+        (tpl) => tpl.status === 'active',
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const [loading, setLoading] = useState<boolean>(() => !initialCache);
+  const [fromMock, setFromMock] = useState<boolean>(() => initialCache?.fromMock ?? false);
+  const [allTopics, setAllTopics] = useState<TopicBriefing[]>(
+    () => initialCache?.topics ?? [],
+  );
+  const [topic, setTopic] = useState<TopicBriefing | null>(
+    () => initialCache?.ctx.topic ?? null,
+  );
+  const [availableMaterials, setAvailableMaterials] = useState<Material[]>(
+    () => initialCache?.ctx.available_materials ?? [],
+  );
+  const [selectedMaterialIds, setSelectedMaterialIds] = useState<number[]>(
+    () => initialCache?.ctx.selected_material_ids ?? [],
+  );
+  const [activeTemplates, setActiveTemplates] = useState<Template[]>(
+    () => initialStrictlyActive,
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(() =>
+    initialCache
+      ? resolveDefaultTemplateId(
+          initialStrictlyActive,
+          initialArticle,
+          initialCache.ctx.recommended_template_id,
+        )
+      : null,
+  );
+  const [recommendedTemplateId, setRecommendedTemplateId] = useState<number | null>(
+    () => initialCache?.ctx.recommended_template_id ?? null,
+  );
+  const [personalViewpoint, setPersonalViewpoint] = useState<string>(
+    () => initialArticle?.personal_viewpoint || '',
+  );
   const [lengthPreset, setLengthPreset] =
     useState<WritingLengthPreset>('standard');
   const [stylePreset, setStylePreset] =
     useState<WritingStylePreset>('balanced');
 
   // Editable article state
-  const [article, setArticle] = useState<Article | null>(null);
-  const [draftTitle, setDraftTitle] = useState<string>('');
-  const [draftOutline, setDraftOutline] = useState<string[]>([]);
-  const [draftMarkdown, setDraftMarkdown] = useState<string>('');
-  const [draftStatus, setDraftStatus] = useState<ArticleStatus>('draft');
+  const [article, setArticle] = useState<Article | null>(() => initialArticle);
+  const [draftTitle, setDraftTitle] = useState<string>(() => initialArticle?.title ?? '');
+  const [draftOutline, setDraftOutline] = useState<string[]>(
+    () => initialArticle?.outline ?? [],
+  );
+  const [draftMarkdown, setDraftMarkdown] = useState<string>(
+    () => initialArticle?.content_markdown ?? '',
+  );
+  const [draftStatus, setDraftStatus] = useState<ArticleStatus>(
+    () => initialArticle?.status ?? 'draft',
+  );
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [focusSelectionRequest, setFocusSelectionRequest] = useState<FocusSelectionRequest | null>(null);
+  const [loadingMaterialId, setLoadingMaterialId] = useState<number | null>(null);
 
   // Citation trace synchronization
   const [activeRefIndex, setActiveRefIndex] = useState<number | null>(null);
@@ -163,8 +233,12 @@ export function StudioPage() {
   const [focusAnnotationsDrawerOpen, setFocusAnnotationsDrawerOpen] = useState(false);
 
   // AI Image generation state (placeholder or connected real API)
-  const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(null);
-  const [articleImages, setArticleImages] = useState<StudioGeneratedImage[]>([]);
+  const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(
+    () => initialCache?.imageConfig ?? null,
+  );
+  const [articleImages, setArticleImages] = useState<StudioGeneratedImage[]>(
+    () => initialCache?.images ?? [],
+  );
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
 
@@ -237,61 +311,112 @@ export function StudioPage() {
     setEditorCursorPos(null);
   }, []);
 
+  const applyStudioState = useCallback(
+    (
+      ctx: StudioContext,
+      topicsData: TopicBriefing[],
+      imgCfg: StudioImageConfig | null,
+      images: StudioGeneratedImage[],
+      mockFlag: boolean,
+    ) => {
+      const strictlyActive = ctx.active_templates.filter(
+        (tpl) => tpl.status === 'active',
+      );
+      setFromMock(mockFlag);
+      setAllTopics(topicsData);
+      setTopic(ctx.topic);
+      setAvailableMaterials(ctx.available_materials);
+      setSelectedMaterialIds(ctx.selected_material_ids);
+      setActiveTemplates(strictlyActive);
+      setRecommendedTemplateId(ctx.recommended_template_id);
+      setImageConfig(imgCfg);
+      setSelectedTemplateId(
+        resolveDefaultTemplateId(strictlyActive, ctx.article, ctx.recommended_template_id),
+      );
+      applyArticleToEditor(ctx.article);
+      setLeftTab(ctx.article ? 'sources' : 'setup');
+      setArticleImages(images);
+    },
+    [applyArticleToEditor],
+  );
+
   const loadContext = useCallback(
     async (opts: { topicId?: number | null; articleId?: number | null }, signal: AbortSignal) => {
       contextVersion.current += 1;
-      setLoading(true);
+      const cacheKey = makeStudioCacheKey(opts.topicId ?? null, opts.articleId ?? null);
+      const cached = getCached<StudioPageCache>(cacheKey);
+      if (cached) {
+        applyStudioState(
+          cached.ctx,
+          cached.topics,
+          cached.imageConfig,
+          cached.images,
+          cached.fromMock,
+        );
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setFeedback(null);
       try {
-        const [ctxRes, topicsRes, imgCfgRes] = await Promise.all([
+        const [ctxRes, topicsRes] = await Promise.all([
           fetchStudioContext(opts),
           fetchTopicsForStudio(),
-          fetchStudioImageConfig(),
         ]);
         if (signal.aborted) return;
 
         const ctx = ctxRes.data;
         const currentArticle = ctx.article;
-        const [imagesResult, annotationsResult] = currentArticle && !ctxRes.fromMock
-          ? await Promise.all([
-              fetchStudioArticleImages(currentArticle.id).catch(() => null),
-              currentArticle.annotations === undefined
-                ? fetchStudioArticleAnnotations(currentArticle.id).catch(() => null)
-                : null,
-            ])
-          : [null, null];
-        if (signal.aborted) return;
-        const strictlyActive = ctx.active_templates.filter(
-          (tpl) => tpl.status === 'active',
+        const needsImagesFetch = Boolean(
+          currentArticle && !ctxRes.fromMock && ctx.images === undefined,
         );
+        const needsAnnotationsFetch = Boolean(
+          currentArticle && !ctxRes.fromMock && currentArticle.annotations === undefined,
+        );
+        const needsImgCfgFetch = ctx.image_config === undefined;
 
-        setFromMock(ctxRes.fromMock || topicsRes.fromMock);
-        setAllTopics(topicsRes.data);
-        setTopic(ctx.topic);
-        setAvailableMaterials(ctx.available_materials);
-        setSelectedMaterialIds(ctx.selected_material_ids);
-        setActiveTemplates(strictlyActive);
-        setRecommendedTemplateId(ctx.recommended_template_id);
-        setImageConfig(imgCfgRes.data);
+        const [imagesResult, annotationsResult, imgCfgRes] =
+          needsImagesFetch || needsAnnotationsFetch || needsImgCfgFetch
+            ? await Promise.all([
+                needsImagesFetch && currentArticle
+                  ? fetchStudioArticleImages(currentArticle.id).catch(() => null)
+                  : Promise.resolve(null),
+                needsAnnotationsFetch && currentArticle
+                  ? fetchStudioArticleAnnotations(currentArticle.id).catch(() => null)
+                  : Promise.resolve(null),
+                needsImgCfgFetch
+                  ? fetchStudioImageConfig()
+                  : Promise.resolve(null),
+              ])
+            : [null, null, null];
+        if (signal.aborted) return;
 
-        const defaultTplId =
-          (ctx.article?.template_id &&
-          strictlyActive.some((t) => t.id === ctx.article?.template_id)
-            ? ctx.article.template_id
-            : null) ??
-          (ctx.recommended_template_id &&
-          strictlyActive.some((t) => t.id === ctx.recommended_template_id)
-            ? ctx.recommended_template_id
-            : null) ??
-          strictlyActive[0]?.id ??
-          null;
+        const resolvedArticle =
+          currentArticle && annotationsResult
+            ? { ...currentArticle, annotations: annotationsResult.data }
+            : currentArticle;
+        const resolvedCtx: StudioContext = {
+          ...ctx,
+          article: resolvedArticle,
+        };
+        const resolvedImgCfg = ctx.image_config ?? imgCfgRes?.data ?? null;
+        const resolvedImages = ctx.images ?? imagesResult?.data ?? [];
+        const resolvedMock = ctxRes.fromMock || topicsRes.fromMock;
 
-        setSelectedTemplateId(defaultTplId);
-        applyArticleToEditor(currentArticle && annotationsResult
-          ? { ...currentArticle, annotations: annotationsResult.data }
-          : currentArticle);
-        setLeftTab(ctx.article ? 'sources' : 'setup');
-        setArticleImages(imagesResult?.data ?? []);
+        applyStudioState(
+          resolvedCtx,
+          topicsRes.data,
+          resolvedImgCfg,
+          resolvedImages,
+          resolvedMock,
+        );
+        setCached<StudioPageCache>(cacheKey, {
+          ctx: resolvedCtx,
+          topics: topicsRes.data,
+          imageConfig: resolvedImgCfg,
+          images: resolvedImages,
+          fromMock: resolvedMock,
+        });
       } catch (err) {
         if (signal.aborted) return;
         const msg =
@@ -301,7 +426,7 @@ export function StudioPage() {
         if (!signal.aborted) setLoading(false);
       }
     },
-    [applyArticleToEditor],
+    [applyStudioState],
   );
 
   useEffect(() => {
@@ -383,6 +508,24 @@ export function StudioPage() {
     }
   };
 
+  const handleExpandStudioMaterial = useCallback(async (material: Material) => {
+    if (material.content && material.content.length > 0) {
+      return;
+    }
+    setLoadingMaterialId(material.id);
+    try {
+      const res = await fetchStudioMaterialDetail(material.id);
+      if (res.data) {
+        const fullMat = res.data;
+        setAvailableMaterials((prev) =>
+          prev.map((item) => (item.id === material.id ? fullMat : item)),
+        );
+      }
+    } finally {
+      setLoadingMaterialId((prev) => (prev === material.id ? null : prev));
+    }
+  }, []);
+
   const handleCitationClick = (refIndex: number) => {
     setActiveRefIndex(refIndex);
     setHighlightToken((n) => n + 1);
@@ -438,6 +581,9 @@ export function StudioPage() {
         : await generateStudioDraft({ ...inputs, topic_id: topic.id }, fallbackDeps);
       if (!isCurrentMutation()) return;
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
+      invalidateCache('articles:');
+      invalidateCache('topics:');
       applyArticleToEditor(res.data);
       setLeftTab('sources');
       setMobilePane('center');
@@ -482,6 +628,8 @@ export function StudioPage() {
       );
       if (!isCurrentMutation()) return;
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
+      invalidateCache('articles:');
       if (nextTemplateId !== null) setSelectedTemplateId(nextTemplateId);
       applyArticleToEditor(res.data);
       setFeedback({
@@ -511,6 +659,18 @@ export function StudioPage() {
     const res = await saveStudioArticle(currentArticle.id, payload, currentArticle);
     if (!isCurrentMutation()) return null;
     setFromMock((prev) => prev || res.fromMock);
+    invalidateCache('studio:');
+    invalidateCache('articles:');
+    if (res.data.status === 'published' && !res.fromMock) {
+      void fetchWeeklyTarget().then(({ data, fromMock: targetMock }) => {
+        if (!targetMock) {
+          emitWeeklyTargetUpdated({
+            weeklyTarget: data.weekly_target,
+            publishedCount: data.published_count,
+          });
+        }
+      });
+    }
     setArticle(res.data);
     setDraftTitle(res.data.title);
     setDraftOutline(res.data.outline);
@@ -622,6 +782,7 @@ export function StudioPage() {
       }, article);
       if (!isCurrentMutation()) return false;
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
       setArticle({ ...res.data, annotations: res.data.annotations ?? annotations });
       setDraftTitle(res.data.title);
       setDraftOutline(res.data.outline);
@@ -678,6 +839,7 @@ export function StudioPage() {
     hasRevision: boolean,
   ) => {
     setFromMock((prev) => prev || fromFallback);
+    invalidateCache('studio:');
     setArticle({ ...data.article, annotations: data.annotations });
     if (hasRevision) {
       setDraftMarkdown(data.article.content_markdown);
@@ -698,6 +860,7 @@ export function StudioPage() {
       const nextAnnotations = [...annotations, res.data];
       const annotatedArticle = { ...article, annotations: nextAnnotations };
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
       setArticle(annotatedArticle);
       setActiveAnnotationId(res.data.id);
       setRightTab('annotations');
@@ -802,6 +965,7 @@ export function StudioPage() {
         if (!isCurrentMutation()) return;
         currentArticle = saved.data;
         setFromMock((prev) => prev || saved.fromMock);
+        invalidateCache('studio:');
         setArticle(currentArticle);
         setDraftMarkdown(currentArticle.content_markdown);
         setFocusSelectionRequest(null);
@@ -815,6 +979,7 @@ export function StudioPage() {
       restoredAnnotations.current.delete(undoKey);
       if (!isCurrentMutation()) return;
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
       setArticle({ ...currentArticle, annotations: res.data.annotations });
       setActiveAnnotationId((current) => current === annotation.id ? null : current);
       setFeedback({ variant: 'success', message: kind === 'undo' ? '已恢复改写前的文字。' : '已删除标注。' });
@@ -863,6 +1028,7 @@ export function StudioPage() {
     try {
       const res = await generateStudioImage(payload);
       setFromMock((prev) => prev || res.fromMock);
+      invalidateCache('studio:');
       setArticleImages((prev) => [res.data, ...prev]);
       setFeedback({
         variant: res.data.is_placeholder ? 'info' : 'success',
@@ -1241,6 +1407,8 @@ export function StudioPage() {
                     activeRefIndex={activeRefIndex}
                     highlightToken={highlightToken}
                     embedded
+                    loadingMaterialId={loadingMaterialId}
+                    onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
                     onToggleMaterial={handleToggleMaterial}
                     onSelectLinkedOnly={handleSelectLinkedOnly}
                     onClearActiveRef={() => setActiveRefIndex(null)}
@@ -1557,6 +1725,8 @@ export function StudioPage() {
                 activeRefIndex={activeRefIndex}
                 highlightToken={highlightToken}
                 embedded
+                loadingMaterialId={loadingMaterialId}
+                onExpandMaterial={(mat) => void handleExpandStudioMaterial(mat)}
                 onToggleMaterial={handleToggleMaterial}
                 onSelectLinkedOnly={handleSelectLinkedOnly}
                 onClearActiveRef={() => setActiveRefIndex(null)}

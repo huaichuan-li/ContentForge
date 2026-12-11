@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
   AlertCircle,
   BookOpen,
@@ -55,13 +56,23 @@ interface FeedbackState {
   message: string;
 }
 
+const TEMPLATES_CACHE_KEY = 'templates:list';
+
+interface TemplatesCache {
+  templates: Template[];
+  isMockMode: boolean;
+}
+
 export function TemplatesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const cachedInit = getCached<TemplatesCache>(TEMPLATES_CACHE_KEY);
 
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [topics, setTopics] = useState<TopicBriefing[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isMockMode, setIsMockMode] = useState(false);
+  const [templates, setTemplates] = useState<Template[]>(() => cachedInit?.templates ?? []);
+  const [topics, setTopics] = useState<TopicBriefing[]>(
+    () => getCached<TopicBriefing[]>('topics:lite') ?? [],
+  );
+  const [loading, setLoading] = useState(() => !cachedInit);
+  const [isMockMode, setIsMockMode] = useState(() => cachedInit?.isMockMode ?? false);
 
   const [categoryFilter, setCategoryFilter] = useState<TemplateCategory | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<TemplateStatus | 'all'>('all');
@@ -82,15 +93,37 @@ export function TemplatesPage() {
 
   const handledExtractArticleRef = useRef<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const ensureTopicsLoaded = useCallback(async () => {
+    const cachedTopics = getCached<TopicBriefing[]>('topics:lite');
+    if (cachedTopics && cachedTopics.length > 0) {
+      setTopics(cachedTopics);
+      return;
+    }
     try {
-      const [tplRes, topicRes] = await Promise.all([listTemplates(), listTopicsForTrial()]);
-      setTemplates(tplRes.data);
+      const topicRes = await listTopicsForTrial();
       setTopics(topicRes.data);
-      if (tplRes.fromMock || topicRes.fromMock) {
+      setCached('topics:lite', topicRes.data);
+      if (topicRes.fromMock) {
         setIsMockMode(true);
       }
+    } catch {
+      // Non-blocking: trial & extract modals degrade cleanly when topic selector is empty
+    }
+  }, []);
+
+  const loadData = useCallback(async (opts?: { background?: boolean }) => {
+    const showLoading = !opts?.background && !getCached<TemplatesCache>(TEMPLATES_CACHE_KEY);
+    if (showLoading) {
+      setLoading(true);
+    }
+    try {
+      const tplRes = await listTemplates();
+      setTemplates(tplRes.data);
+      setIsMockMode(tplRes.fromMock);
+      setCached<TemplatesCache>(TEMPLATES_CACHE_KEY, {
+        templates: tplRes.data,
+        isMockMode: tplRes.fromMock,
+      });
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -103,7 +136,7 @@ export function TemplatesPage() {
   }, []);
 
   useEffect(() => {
-    void loadData();
+    void loadData({ background: Boolean(getCached<TemplatesCache>(TEMPLATES_CACHE_KEY)) });
   }, [loadData]);
 
   // 跨模块闭环入口 1：来自「稿件与复盘」送回提炼 (?extractFromArticleId=<id>)
@@ -122,6 +155,7 @@ export function TemplatesPage() {
     if (Number.isNaN(articleId) || articleId <= 0) return;
 
     let cancelled = false;
+    void ensureTopicsLoaded();
     void (async () => {
       try {
         const res = await fetchArticleById(articleId);
@@ -241,6 +275,9 @@ export function TemplatesPage() {
       if (existingId !== null) {
         const res = await updateTemplate(existingId, payload);
         if (res.fromMock) setIsMockMode(true);
+        invalidateCache('templates:');
+        invalidateCache('studio:');
+        invalidateCache('topics:');
         setTemplates((prev) => prev.map((item) => (item.id === existingId ? res.data : item)));
         setFeedback({
           variant: 'success',
@@ -249,6 +286,9 @@ export function TemplatesPage() {
       } else {
         const res = await createTemplate(payload);
         if (res.fromMock) setIsMockMode(true);
+        invalidateCache('templates:');
+        invalidateCache('studio:');
+        invalidateCache('topics:');
         setTemplates((prev) => [...prev, res.data]);
         setFeedback({
           variant: 'success',
@@ -267,6 +307,9 @@ export function TemplatesPage() {
     try {
       const res = await deleteTemplate(tpl.id);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('templates:');
+      invalidateCache('studio:');
+      invalidateCache('topics:');
       setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
       if (focusedTemplateId === tpl.id) {
         handleDismissFocus();
@@ -286,6 +329,9 @@ export function TemplatesPage() {
     try {
       const res = await updateTemplateStatus(tpl.id, targetStatus);
       if (res.fromMock) setIsMockMode(true);
+      invalidateCache('templates:');
+      invalidateCache('studio:');
+      invalidateCache('topics:');
       setTemplates((prev) => prev.map((item) => (item.id === tpl.id ? res.data : item)));
       setFeedback({
         variant: targetStatus === 'active' ? 'success' : 'info',
@@ -302,6 +348,9 @@ export function TemplatesPage() {
   };
 
   const handleTemplateCreatedFromExtract = (created: Template) => {
+    invalidateCache('templates:');
+    invalidateCache('studio:');
+    invalidateCache('topics:');
     setTemplates((prev) => [...prev, created]);
     setFeedback({
       variant: 'success',
@@ -311,6 +360,9 @@ export function TemplatesPage() {
   };
 
   const handleTemplateActivated = (activated: Template) => {
+    invalidateCache('templates:');
+    invalidateCache('studio:');
+    invalidateCache('topics:');
     setTemplates((prev) => prev.map((item) => (item.id === activated.id ? activated : item)));
     setFeedback({
       variant: 'success',
@@ -352,6 +404,7 @@ export function TemplatesPage() {
               onClick={() => {
                 setPrefillArticle(null);
                 setExtractModalOpen(true);
+                void ensureTopicsLoaded();
               }}
             >
               从爆款图文提炼
@@ -632,7 +685,10 @@ export function TemplatesPage() {
                         size="sm"
                         variant="outline"
                         icon={<FlaskConical className="h-3.5 w-3.5" />}
-                        onClick={() => setTrialTemplate(tpl)}
+                        onClick={() => {
+                          setTrialTemplate(tpl);
+                          void ensureTopicsLoaded();
+                        }}
                       >
                         试写验证
                       </Button>

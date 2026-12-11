@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DisconnectionError, IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -29,13 +30,13 @@ def _ensure_sqlite_parent_dir(database_url: str) -> None:
 _ensure_sqlite_parent_dir(settings.DATABASE_URL)
 
 _is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+_IDLE_PRE_PING_SECONDS = 30.0
 _engine_kwargs: dict[str, Any] = {"future": True}
 if _is_sqlite:
     _engine_kwargs["connect_args"] = {"check_same_thread": False}
 else:
     _engine_kwargs.update(
         {
-            "pool_pre_ping": True,
             "pool_recycle": 300,
             "pool_size": 5,
             "max_overflow": 10,
@@ -54,6 +55,26 @@ if _is_sqlite:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+else:
+
+    @event.listens_for(engine, "checkin")
+    def _record_pool_checkin(_dbapi_connection: Any, connection_record: Any) -> None:
+        connection_record.info["last_checkin"] = time.monotonic()
+
+    @event.listens_for(engine, "checkout")
+    def _ping_idle_connection(
+        dbapi_connection: Any, connection_record: Any, _connection_proxy: Any
+    ) -> None:
+        # Only probe idle connections after >30s so active requests skip extra SELECT 1 RTTs.
+        last_checkin = connection_record.info.get("last_checkin")
+        if last_checkin is None or (time.monotonic() - last_checkin) <= _IDLE_PRE_PING_SECONDS:
+            return
+        try:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("SELECT 1")
+            cursor.close()
+        except Exception as exc:
+            raise DisconnectionError("stale pooled connection") from exc
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

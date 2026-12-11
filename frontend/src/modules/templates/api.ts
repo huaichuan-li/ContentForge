@@ -264,7 +264,7 @@ export async function runTemplateTrialPreview(
 }
 
 export async function listTopicsForTrial(): Promise<ApiResult<TopicBriefing[]>> {
-  return apiRequestWithFallback<TopicBriefing[]>('/topics', () => [...MOCK_TOPICS]);
+  return apiRequestWithFallback<TopicBriefing[]>('/topics?lite=true', () => [...MOCK_TOPICS]);
 }
 
 export async function fetchArticleById(articleId: number): Promise<ApiResult<Article | null>> {

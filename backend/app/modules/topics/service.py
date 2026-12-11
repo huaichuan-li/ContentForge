@@ -176,18 +176,46 @@ def _topic_text(topic: TopicBriefing) -> dict[str, Any]:
 
 
 def _feedback_profile(db: Session) -> dict[str, Any]:
-    feedback_topics = list(
-        db.scalars(
-            select(TopicBriefing)
-            .where(TopicBriefing.status.in_(_FEEDBACK_STATUSES))
-            .order_by(TopicBriefing.id.desc())
+    topic_rows = db.execute(
+        select(
+            TopicBriefing.id,
+            TopicBriefing.status,
+            TopicBriefing.title,
+            TopicBriefing.one_line_summary,
         )
-    )
-    feedback_materials = _load_topic_materials(db, [topic.id for topic in feedback_topics])
+        .where(TopicBriefing.status.in_(_FEEDBACK_STATUSES))
+        .order_by(TopicBriefing.id.desc())
+    ).all()
+    if not topic_rows:
+        return scoring.extract_feedback_profile([])
+
+    topic_ids = [int(row.id) for row in topic_rows]
+    mat_rows = db.execute(
+        select(TopicMaterialLink.topic_id, Material.id, Material.title, Material.tags)
+        .join(Material, Material.id == TopicMaterialLink.material_id)
+        .where(TopicMaterialLink.topic_id.in_(topic_ids))
+        .order_by(TopicMaterialLink.id)
+    ).all()
+    mats_by_topic: dict[int, list[dict[str, Any]]] = {tid: [] for tid in topic_ids}
+    for topic_id, material_id, material_title, material_tags in mat_rows:
+        mats_by_topic[int(topic_id)].append(
+            {
+                "id": int(material_id),
+                "title": material_title,
+                "tags": list(material_tags or []),
+            }
+        )
+
     return scoring.extract_feedback_profile(
         [
-            {**_topic_text(topic), "materials": list(feedback_materials[topic.id].values())}
-            for topic in feedback_topics
+            {
+                "id": int(row.id),
+                "status": row.status,
+                "title": row.title,
+                "one_line_summary": row.one_line_summary,
+                "materials": mats_by_topic[int(row.id)],
+            }
+            for row in topic_rows
         ]
     )
 
@@ -196,15 +224,28 @@ def _novelty_references(
     db: Session, strategy: dict[str, Any], now: datetime
 ) -> list[dict[str, Any]]:
     cutoff = now - timedelta(days=strategy["novelty_lookback_days"])
-    topics = db.scalars(
-        select(TopicBriefing)
+    rows = db.execute(
+        select(
+            TopicBriefing.id,
+            TopicBriefing.status,
+            TopicBriefing.title,
+            TopicBriefing.one_line_summary,
+        )
         .where(
             TopicBriefing.status.in_(_NOVELTY_STATUSES),
             TopicBriefing.updated_at >= cutoff,
         )
         .order_by(TopicBriefing.updated_at.desc(), TopicBriefing.id.desc())
-    )
-    return [_topic_text(topic) for topic in topics]
+    ).all()
+    return [
+        {
+            "id": int(row.id),
+            "status": row.status,
+            "title": row.title,
+            "one_line_summary": row.one_line_summary,
+        }
+        for row in rows
+    ]
 
 
 def _build_template_track_record_map(db: Session) -> dict[int, int]:
@@ -247,7 +288,12 @@ def _apply_diversity_sort(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, Any]]:
+def _enrich_topics(
+    db: Session,
+    topics: list[TopicBriefing],
+    *,
+    include_content: bool = True,
+) -> list[dict[str, Any]]:
     if not topics:
         return []
 
@@ -285,7 +331,11 @@ def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, A
             "merged_from_ids": list(topic.merged_from_ids or []),
             "briefing_date": topic.briefing_date,
             "materials": [
-                {key: value for key, value in material.items() if key != "weight"}
+                {
+                    **{key: value for key, value in material.items() if key != "weight"},
+                    "content": material.get("content", "") if include_content else "",
+                    "content_length": len(material.get("content") or ""),
+                }
                 for material in linked_mats
             ],
             "created_at": topic.created_at.isoformat() if topic.created_at else None,
@@ -305,11 +355,56 @@ def _enrich_topics(db: Session, topics: list[TopicBriefing]) -> list[dict[str, A
     return enriched
 
 
+def _list_topics_lite(db: Session, topics: list[TopicBriefing]) -> list[dict[str, Any]]:
+    if not topics:
+        return []
+    template_ids = {t.recommended_template_id for t in topics if t.recommended_template_id}
+    tpl_meta: dict[int, tuple[str, str]] = {}
+    if template_ids:
+        rows = db.execute(
+            select(Template.id, Template.name, Template.category).where(
+                Template.id.in_(template_ids)
+            )
+        ).all()
+        tpl_meta = {int(tid): (name, category) for tid, name, category in rows}
+
+    lite_items: list[dict[str, Any]] = []
+    for topic in topics:
+        tpl_info = (
+            tpl_meta.get(topic.recommended_template_id)
+            if topic.recommended_template_id is not None
+            else None
+        )
+        lite_items.append(
+            {
+                **_topic_text(topic),
+                "why_worth_writing": topic.why_worth_writing,
+                "source_count": topic.source_count,
+                "heat_score": topic.heat_score,
+                "timeliness_score": topic.timeliness_score,
+                "relevance_score": topic.relevance_score,
+                "recommended_template_id": topic.recommended_template_id,
+                "recommended_template_name": tpl_info[0] if tpl_info else None,
+                "recommended_template_category": tpl_info[1] if tpl_info else None,
+                "is_manual": topic.is_manual,
+                "merged_from_ids": list(topic.merged_from_ids or []),
+                "briefing_date": topic.briefing_date,
+                "materials": [],
+                "created_at": topic.created_at.isoformat() if topic.created_at else None,
+                "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
+            }
+        )
+    return lite_items
+
+
 def list_topics(
     db: Session,
     status: str | None = None,
     briefing_date: str | None = None,
     sort_by: str | None = None,
+    *,
+    include_content: bool = True,
+    lite: bool = False,
 ) -> list[dict[str, Any]]:
     normalized_sort = (sort_by or "heat").strip().lower()
     if normalized_sort not in VALID_TOPIC_SORTS:
@@ -327,7 +422,15 @@ def list_topics(
 
     stmt = stmt.order_by(TopicBriefing.heat_score.desc(), TopicBriefing.id.desc())
     topics = list(db.scalars(stmt).all())
-    enriched = _enrich_topics(db, topics)
+    if lite:
+        lite_items = _list_topics_lite(db, topics)
+        if normalized_sort == "timeliness":
+            lite_items.sort(key=lambda x: (-int(x["timeliness_score"]), -int(x["heat_score"]), -int(x["id"])))
+        elif normalized_sort == "relevance":
+            lite_items.sort(key=lambda x: (-int(x["relevance_score"]), -int(x["heat_score"]), -int(x["id"])))
+        return lite_items
+
+    enriched = _enrich_topics(db, topics, include_content=include_content)
 
     if normalized_sort == "heat":
         return enriched

@@ -21,15 +21,28 @@ def list_articles(
     db: DbSession,
     status: Annotated[str | None, Query()] = None,
     template_id: Annotated[int | None, Query()] = None,
+    include_content: Annotated[bool, Query()] = True,
+    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
 ) -> dict[str, Any]:
     """List articles with status/template filters and lightweight progress metadata."""
-    return ok(service.list_articles(db, status=status, template_id=template_id))
+    return ok(
+        service.list_articles(
+            db,
+            status=status,
+            template_id=template_id,
+            include_content=include_content,
+            limit=limit,
+        )
+    )
 
 
 @router.get("/weekly-review")
-def get_weekly_review(db: DbSession) -> dict[str, Any]:
+def get_weekly_review(
+    db: DbSession,
+    include_content: Annotated[bool, Query()] = True,
+) -> dict[str, Any]:
     """Lightweight weekly review grouped by template (must precede /{article_id})."""
-    return ok(service.get_weekly_review(db))
+    return ok(service.get_weekly_review(db, include_content=include_content))
 
 
 @router.get("/weekly-target")

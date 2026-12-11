@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -98,30 +99,53 @@ function formatUpdatedAt(iso: string): string {
   return `${month}-${day} ${hour}:${min}`;
 }
 
+const ARTICLES_LIST_CACHE_KEY = 'articles:list';
+const ARTICLES_WEEKLY_CACHE_KEY = 'articles:weekly';
+
+interface ArticlesListCache {
+  items: Article[];
+  allArticlesCache: Article[];
+  meta: {
+    total: number;
+    published_count: number;
+    weekly_target: number;
+  };
+  templates: Template[];
+  fromMock: boolean;
+}
+
 export function ArticlesPage() {
   const navigate = useNavigate();
+  const cachedInit = getCached<ArticlesListCache>(ARTICLES_LIST_CACHE_KEY);
+  const cachedWeeklyInit = getCached<WeeklyReviewGroup[]>(ARTICLES_WEEKLY_CACHE_KEY);
 
   const [activeTab, setActiveTab] = useState<ViewTab>('list');
   const [statusFilter, setStatusFilter] = useState<ArticleStatus | ''>('');
   const [templateFilter, setTemplateFilter] = useState<string>('');
 
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [allArticlesCache, setAllArticlesCache] = useState<Article[]>([]);
+  const [articles, setArticles] = useState<Article[]>(() => cachedInit?.items ?? []);
+  const [allArticlesCache, setAllArticlesCache] = useState<Article[]>(
+    () => cachedInit?.allArticlesCache ?? [],
+  );
   const [meta, setMeta] = useState<{
     total: number;
     published_count: number;
     weekly_target: number;
-  }>(() => ({
-    total: 0,
-    published_count: 0,
-    weekly_target: readCachedWeeklyTarget(),
-  }));
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [weeklyGroups, setWeeklyGroups] = useState<WeeklyReviewGroup[]>([]);
+  }>(() =>
+    cachedInit?.meta ?? {
+      total: 0,
+      published_count: 0,
+      weekly_target: readCachedWeeklyTarget(),
+    },
+  );
+  const [templates, setTemplates] = useState<Template[]>(() => cachedInit?.templates ?? []);
+  const [weeklyGroups, setWeeklyGroups] = useState<WeeklyReviewGroup[]>(
+    () => cachedWeeklyInit ?? [],
+  );
 
-  const [loadingList, setLoadingList] = useState<boolean>(true);
+  const [loadingList, setLoadingList] = useState<boolean>(() => !cachedInit);
   const [loadingWeekly, setLoadingWeekly] = useState<boolean>(false);
-  const [fromMock, setFromMock] = useState<boolean>(false);
+  const [fromMock, setFromMock] = useState<boolean>(() => cachedInit?.fromMock ?? false);
   const [feedback, setFeedback] = useState<{
     variant: 'info' | 'success' | 'error';
     message: string;
@@ -147,7 +171,11 @@ export function ArticlesPage() {
   );
 
   const loadListData = useCallback(async () => {
-    setLoadingList(true);
+    const isUnfiltered = !statusFilter && parsedTemplateId == null;
+    const hasCache = isUnfiltered && Boolean(getCached<ArticlesListCache>(ARTICLES_LIST_CACHE_KEY));
+    if (!hasCache) {
+      setLoadingList(true);
+    }
     try {
       const [listRes, tplRes] = await Promise.all([
         fetchArticlesList({
@@ -157,7 +185,8 @@ export function ArticlesPage() {
         fetchTemplatesForFilter(),
       ]);
 
-      setFromMock(listRes.fromMock || tplRes.fromMock);
+      const nextFromMock = listRes.fromMock || tplRes.fromMock;
+      setFromMock(nextFromMock);
       setArticles(listRes.data.items);
       setMeta(listRes.data.meta);
       if (!listRes.fromMock && listRes.data.meta.weekly_target > 0) {
@@ -166,8 +195,15 @@ export function ArticlesPage() {
       setTemplates(tplRes.data);
 
       // Keep full list cache when unfiltered so offline mock edits stay consistent
-      if (!statusFilter && parsedTemplateId == null) {
+      if (isUnfiltered) {
         setAllArticlesCache(listRes.data.items);
+        setCached<ArticlesListCache>(ARTICLES_LIST_CACHE_KEY, {
+          items: listRes.data.items,
+          allArticlesCache: listRes.data.items,
+          meta: listRes.data.meta,
+          templates: tplRes.data,
+          fromMock: nextFromMock,
+        });
       }
       return listRes.data.meta;
     } catch (err) {
@@ -181,7 +217,9 @@ export function ArticlesPage() {
 
   const loadWeeklyData = useCallback(
     async (overrideFallbackArticles?: Article[]) => {
-      setLoadingWeekly(true);
+      if (!getCached<WeeklyReviewGroup[]>(ARTICLES_WEEKLY_CACHE_KEY)) {
+        setLoadingWeekly(true);
+      }
       try {
         const res = await fetchWeeklyReview(
           overrideFallbackArticles ??
@@ -189,6 +227,7 @@ export function ArticlesPage() {
         );
         setFromMock((prev) => prev || res.fromMock);
         setWeeklyGroups(res.data);
+        setCached(ARTICLES_WEEKLY_CACHE_KEY, res.data);
       } catch (err) {
         const msg = err instanceof Error ? err.message : '加载周度复盘失败';
         setFeedback({ variant: 'error', message: msg });
@@ -359,6 +398,9 @@ export function ArticlesPage() {
         });
       } else {
         const refreshedMeta = await loadListData();
+        invalidateCache('articles:');
+        invalidateCache('topics:');
+        invalidateCache('studio:');
         if (refreshedMeta) {
           emitWeeklyTargetUpdated({
             weeklyTarget: refreshedMeta.weekly_target,

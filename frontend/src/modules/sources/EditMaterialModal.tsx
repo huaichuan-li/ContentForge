@@ -9,6 +9,7 @@ import { formatTagsInput, parseTagsInput } from './utils';
 interface EditMaterialModalProps {
   open: boolean;
   material: Material | null;
+  loadingContent?: boolean;
   submitting: boolean;
   onClose: () => void;
   onSubmit: (materialId: number, payload: MaterialUpdatePayload) => Promise<void>;
@@ -20,6 +21,7 @@ const INPUT_CLASS =
 export function EditMaterialModal({
   open,
   material,
+  loadingContent = false,
   submitting,
   onClose,
   onSubmit,
@@ -237,7 +239,7 @@ export function EditMaterialModal({
 
         <div>
           <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-[#27251e]">
-            <span>完整正文 / 核心事实摘录</span>
+            <span>{loadingContent ? '正在加载完整正文…' : '完整正文 / 核心事实摘录'}</span>
             <span className="font-normal text-[#92918b]">{content.trim().length} 字</span>
           </label>
           <textarea

@@ -303,6 +303,8 @@ export async function listTopics(params?: {
   status?: TopicStatus | 'all';
   date?: string;
   sortBy?: TopicRecommendationSort;
+  includeContent?: boolean;
+  lite?: boolean;
 }): Promise<ApiResult<TopicBriefing[]>> {
   const search = new URLSearchParams();
   if (params?.status && params.status !== 'all') {
@@ -313,6 +315,11 @@ export async function listTopics(params?: {
   }
   if (params?.sortBy) {
     search.set('sort_by', params.sortBy);
+  }
+  if (params?.lite) {
+    search.set('lite', 'true');
+  } else {
+    search.set('include_content', params?.includeContent === true ? 'true' : 'false');
   }
   const queryStr = search.toString();
   const path = queryStr ? `/topics?${queryStr}` : '/topics';
@@ -333,7 +340,7 @@ export async function listTopics(params?: {
 
 export async function fetchLatestDraft(): Promise<ApiResult<Article | null>> {
   const res = await apiRequestWithFallback<ArticleListResult>(
-    '/articles?status=draft',
+    '/articles?status=draft&limit=1&include_content=false',
     () => {
       const drafts = MOCK_ARTICLES.filter((item) => item.status === 'draft');
       return {
