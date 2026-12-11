@@ -3,6 +3,15 @@ import type { DedupReason, FetchMode, RecommendedFeedPreset } from './types';
 
 export const RECOMMENDED_RSS_PRESETS: RecommendedFeedPreset[] = [
   {
+    name: 'AIHOT · 数字生命卡兹克 AI 精选',
+    url: 'https://aihot.news/feed/full.xml',
+    tags: ['AI', '大模型', '快讯', '产品', '精选'],
+    ip_topic: 'AI 提效实战派',
+    weight: 9,
+    fetch_interval_minutes: 180,
+    description: '数字生命卡兹克出品的 AI 行业精选全文日报，覆盖模型发布、产品与论文',
+  },
+  {
     name: '少数派 · 效率工作流',
     url: 'https://sspai.com/feed',
     tags: ['效率工具', '实测', '工作流'],

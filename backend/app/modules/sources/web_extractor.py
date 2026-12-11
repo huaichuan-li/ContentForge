@@ -402,6 +402,7 @@ async def _safe_http_get(
         "User-Agent": BROWSER_USER_AGENT,
         "Accept": accept,
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
     }
 
     async with httpx.AsyncClient(

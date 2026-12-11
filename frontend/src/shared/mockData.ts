@@ -79,6 +79,20 @@ export const MOCK_SOURCES: Source[] = [
     created_at: '2026-04-05T14:00:00Z',
     updated_at: '2026-04-05T14:00:00Z',
   },
+  {
+    id: 6,
+    name: 'AIHOT · 数字生命卡兹克 AI 精选',
+    source_type: 'rss',
+    url: 'https://aihot.news/feed/full.xml',
+    fetch_interval_minutes: 180,
+    tags: ['AI', '大模型', '快讯', '产品', '精选'],
+    ip_topic: 'AI 提效实战派',
+    weight: 9,
+    is_active: true,
+    last_fetched_at: `${TODAY}T08:00:00Z`,
+    created_at: '2026-04-06T09:00:00Z',
+    updated_at: `${TODAY}T08:00:00Z`,
+  },
 ];
 
 export const MOCK_MATERIALS: Material[] = [

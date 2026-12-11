@@ -6,12 +6,15 @@ import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.models import (
     Article,
     Material,
+    RuntimeKV,
     Source,
     Template,
     TopicBriefing,
@@ -25,6 +28,52 @@ from app.core.responses import (
     TemplateStatus,
     TopicStatus,
 )
+
+AIHOT_SOURCE_URL = "https://aihot.news/feed/full.xml"
+AIHOT_MIGRATION_KV_KEY = "builtin_source_migrated:aihot_news_v1"
+
+
+def _new_aihot_source(*, ip_topic: str) -> Source:
+    return Source(
+        name="AIHOT · 数字生命卡兹克 AI 精选",
+        source_type=SourceType.RSS.value,
+        url=AIHOT_SOURCE_URL,
+        fetch_interval_minutes=180,
+        tags=["AI", "大模型", "快讯", "产品", "精选"],
+        ip_topic=ip_topic,
+        weight=9,
+        is_active=True,
+        last_fetched_at=None,
+    )
+
+
+def ensure_builtin_sources(db: Session) -> bool:
+    """Backfill newly introduced built-in sources once without resurrecting deletions."""
+    if db.get(RuntimeKV, AIHOT_MIGRATION_KV_KEY) is not None:
+        return False
+
+    existing = (
+        db.query(Source)
+        .filter(func.lower(Source.url).contains("aihot.news"))
+        .first()
+    )
+    inserted = existing is None
+    if inserted:
+        db.add(_new_aihot_source(ip_topic=settings.DEFAULT_IP_NAME))
+
+    db.add(
+        RuntimeKV(
+            key=AIHOT_MIGRATION_KV_KEY,
+            value={"migrated": True, "url": AIHOT_SOURCE_URL},
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another startup may have completed the same migration concurrently.
+        db.rollback()
+        return False
+    return inserted
 
 
 def _hash_url(url: str) -> str:
@@ -245,7 +294,7 @@ def seed_database(db: Session) -> bool:
     db.add_all([tpl_quick, tpl_deep, tpl_review, tpl_clash, tpl_draft_pending])
     db.flush()
 
-    # 2. Seed 5 Sources (4 RSS + 1 Manual channel)
+    # 2. Seed 6 Sources (5 RSS + 1 Manual channel)
     src_jiqizhixin = Source(
         name="机器之心 RSS",
         source_type=SourceType.RSS.value,
@@ -303,6 +352,11 @@ def seed_database(db: Session) -> bool:
     )
 
     db.add_all([src_jiqizhixin, src_hn, src_ruanyf, src_github, src_manual])
+    db.flush()
+
+    # Keep the original five inserts above stable so their database IDs remain 1..5.
+    src_aihot = _new_aihot_source(ip_topic=ip_name)
+    db.add(src_aihot)
     db.flush()
 
     # 3. Seed 8 rich, grounded Chinese Materials
