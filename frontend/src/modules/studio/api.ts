@@ -7,8 +7,10 @@ import {
 } from '@/shared/mockData';
 import type {
   Article,
+  ArticleAnnotation,
   ArticleStatus,
   CitationItem,
+  DraftVariant,
   Material,
   StudioContext,
   StudioGeneratedImage,
@@ -193,8 +195,8 @@ function buildFallbackDraftArticle(
   const titleOptions = [
     formulas[0]?.includes('【')
       ? `${topicTitle}：${formulas[0].replace(/【[^】]+】/g, '核心观察')}`
-      : `${topicTitle}：看懂这 3 个落地关键点，比盲目跟风省 80% 试错成本`,
-    `深度拆解｜${topicTitle}，为什么 90% 的团队都在这里踩了坑？`,
+      : `${topicTitle}：一手资料揭示了哪些变化？`,
+    `深度拆解｜${topicTitle}，现有证据支持哪些结论？`,
     personalViewpoint.trim()
       ? `${topicTitle}：${personalViewpoint.trim().slice(0, 22)}`
       : `实操指南：关于「${topicTitle}」，今天就能复用的 3 步动作`,
@@ -255,9 +257,9 @@ function buildFallbackDraftArticle(
     .join('\n\n');
 
   const contentMarkdown = [
-    viewpointBlock + instructionBlock + `最近围绕「${topicTitle}」的讨论非常密集。先看一组来自一手信源的事实：${mat1.summary || mat1.content.slice(0, 110)} ${ref1}。与此同时，${mat2.source_name} 也给出了另一侧的印证 ${ref2}。`,
+    `围绕「${topicTitle}」，先看原始资料记录了什么：${mat1.summary || mat1.content.slice(0, 110)} ${ref1}。再对照 ${mat2.source_name} 的报道 ${ref2}。`,
     '',
-    `很多人的第一反应是焦虑或直接照搬，但真正拉开差距的，不是消息知道得多快，而是能不能在 30 分钟内把事实变成自己的动作清单。今天按「${tplName}」骨架，只讲有据可查的事实与落地方法。`,
+    viewpointBlock + instructionBlock + `沿着「${tplName}」的结构，先核对事实、再追问原因，最后讨论这些发现适用的条件。`,
     '',
     slotSections,
     '',
@@ -265,6 +267,50 @@ function buildFallbackDraftArticle(
     '',
     `${template?.ending_action || '如果这篇拆解帮你想清了下一步动作，欢迎点赞收藏，也欢迎在评论区聊聊你团队目前卡在哪个环节。'}`,
   ].join('\n');
+
+  const opinionTitle = `${topicTitle}：先问清代价，再决定要不要跟进`;
+  const checklistTitle = `${topicTitle}实战清单：从一个小试验开始`;
+  const draftVariants: DraftVariant[] = [
+    {
+      id: 'var_1',
+      label: '方案 A · 事实深挖版',
+      angle_summary: '紧扣一手数据与一线案例，层层剖析底层因果与行业拐点',
+      title: titleOptions[0],
+      title_options: titleOptions,
+      outline,
+      content_markdown: contentMarkdown,
+      citations,
+    },
+    {
+      id: 'var_2',
+      label: '方案 B · 观点犀利版',
+      angle_summary: '反常识判断开篇切入，强化立场张力与独立洞察',
+      title: opinionTitle,
+      title_options: [opinionTitle, `${topicTitle}的热度，能证明多少实际价值？`, `关于「${topicTitle}」，我会先验证这个前提`],
+      outline: ['开篇亮出判断', '用来源检验正反观点', '给出我的判断标准'],
+      content_markdown: [
+        `如果只能用一个问题判断「${topicTitle}」值不值得跟进，我会问：它究竟解决了哪个反复发生的问题？把需要投入的时间也算进去，答案往往比热搜标题更有用。`,
+        `## 先把主张放到事实里检验\n\n${mat1.summary || mat1.content.slice(0, 140)} ${ref1}。这条材料给了一个观察起点。它能否代表你的场景，还要对照 ${mat2.source_name} 披露的条件 ${ref2}。`,
+        `## 什么证据会让我改变判断？\n\n${viewpointBlock}${instructionBlock}记录一个已经存在的瓶颈，用同一个任务做前后对照。若收益只在演示环境出现，就把试验结果和限制一起写进结论。`,
+      ].join('\n\n'),
+      citations,
+    },
+    {
+      id: 'var_3',
+      label: '方案 C · 实战清单版',
+      angle_summary: '聚焦读者高频痛点与可执行步骤，突出避坑与落地清单',
+      title: checklistTitle,
+      title_options: [checklistTitle, `跟进「${topicTitle}」之前，请核对这 3 步`, `给执行团队的「${topicTitle}」试行指南`],
+      outline: ['确定试验任务与基线', '用素材校准试验条件', '复盘结果并明确下一步'],
+      content_markdown: [
+        `手头有个重复任务，想借「${topicTitle}」试试新流程？挑一个小任务，用下面三步记录过程，方便团队复盘时决定是否继续。`,
+        `## 1. 选任务，记录基线\n\n- 写下当前做法、耗时和交付标准。\n- 参照《${mat1.title}》里描述的场景 ${ref1}，记下与你的任务不同的前提。`,
+        `## 2. 用同一输入跑一遍\n\n- 对照 ${mat2.source_name} 提到的条件 ${ref2}，先排除缺少权限或输入的问题。\n- 用原标准复核结果，单独记录返工时间。`,
+        `## 3. 用结果决定下一步\n\n${viewpointBlock}${instructionBlock}- 把产出、耗时和未解决的问题写入复盘。\n- 达到交付标准后，再挑一个不同的样本验证结果。`,
+      ].join('\n\n'),
+      citations,
+    },
+  ];
 
   const prev = options?.existingArticle ?? null;
 
@@ -280,6 +326,9 @@ function buildFallbackDraftArticle(
     outline,
     content_markdown: contentMarkdown,
     citations,
+    draft_variants: draftVariants,
+    selected_variant_id: 'var_1',
+    annotations: [],
     personal_viewpoint: personalViewpoint,
     status: prev?.status ?? 'draft',
     publish_url: prev?.publish_url ?? '',
@@ -335,7 +384,7 @@ export async function generateStudioDraft(
       ),
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, variant_count: 3 }),
     },
   );
 }
@@ -365,7 +414,7 @@ export async function regenerateStudioArticle(
       ),
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, variant_count: 3 }),
     },
   );
 }
@@ -377,19 +426,319 @@ export async function saveStudioArticle(
 ): Promise<{ data: Article; fromMock: boolean }> {
   return apiRequestWithFallback<Article>(
     `/studio/articles/${articleId}`,
-    () => ({
+    () => syncActiveVariant({
       ...existingArticle,
-      title: payload.title,
-      outline: payload.outline,
-      content_markdown: payload.content_markdown,
-      status: payload.status,
-      personal_viewpoint: payload.personal_viewpoint,
+      ...payload,
       updated_at: new Date().toISOString(),
     }),
     {
       method: 'PUT',
       body: JSON.stringify(payload),
     },
+  );
+}
+
+function syncActiveVariant(article: Article): Article {
+  const { title, title_options, outline, content_markdown } = article;
+  return {
+    ...article,
+    draft_variants: article.draft_variants?.map((variant) =>
+      variant.id === article.selected_variant_id
+        ? { ...variant, title, title_options, outline, content_markdown }
+        : variant,
+    ),
+  };
+}
+
+export async function selectStudioArticleVariant(
+  articleId: number,
+  payload: {
+    variant_id: string;
+    current_title?: string;
+    current_title_options?: string[];
+    current_outline?: string[];
+    current_content_markdown?: string;
+  },
+  existingArticle: Article,
+): Promise<{ data: Article; fromMock: boolean }> {
+  return apiRequestWithFallback<Article>(
+    `/studio/articles/${articleId}/select-variant`,
+    () => {
+      const updated = syncActiveVariant({
+        ...existingArticle,
+        title: payload.current_title ?? existingArticle.title,
+        title_options: payload.current_title_options ?? existingArticle.title_options,
+        outline: payload.current_outline ?? existingArticle.outline,
+        content_markdown: payload.current_content_markdown ?? existingArticle.content_markdown,
+      });
+      const next = updated.draft_variants?.find((variant) => variant.id === payload.variant_id);
+      if (!next) throw new Error('未找到要采用的初稿方案');
+      return {
+        ...updated,
+        selected_variant_id: next.id,
+        title: next.title,
+        title_options: next.title_options,
+        outline: next.outline,
+        content_markdown: next.content_markdown,
+        citations: next.citations,
+        updated_at: new Date().toISOString(),
+      };
+    },
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function fetchStudioArticleAnnotations(
+  articleId: number,
+  fallbackAnnotations: ArticleAnnotation[] = [],
+): Promise<{ data: ArticleAnnotation[]; fromMock: boolean }> {
+  return apiRequestWithFallback(
+    `/studio/articles/${articleId}/annotations`,
+    () => fallbackAnnotations,
+  );
+}
+
+export interface CreateAnnotationPayload {
+  selected_text: string;
+  start_offset: number;
+  end_offset: number;
+  comment: string;
+  variant_id?: string | null;
+}
+
+export async function createStudioArticleAnnotation(
+  articleId: number,
+  payload: CreateAnnotationPayload,
+): Promise<{ data: ArticleAnnotation; fromMock: boolean }> {
+  return apiRequestWithFallback<ArticleAnnotation>(
+    `/studio/articles/${articleId}/annotations`,
+    () => {
+      const now = new Date().toISOString();
+      return {
+        ...payload,
+        id: `ann_${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}_${Math.random().toString(36).slice(2)}`}`,
+        variant_id: payload.variant_id ?? '',
+        comment: payload.comment.trim(),
+        status: 'open',
+        revised_text: '',
+        revision_reason: '',
+        created_at: now,
+        updated_at: now,
+      };
+    },
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+function annotationPath(articleId: number, annotationId: string): string {
+  return `/studio/articles/${articleId}/annotations/${encodeURIComponent(annotationId)}`;
+}
+
+export async function deleteStudioArticleAnnotation(
+  articleId: number,
+  annotationId: string,
+  existingAnnotations: ArticleAnnotation[] = [],
+): Promise<{ data: { deleted: boolean; id: string; annotations: ArticleAnnotation[] }; fromMock: boolean }> {
+  try {
+    return await apiRequestWithFallback(
+      annotationPath(articleId, annotationId),
+      () => ({
+        deleted: existingAnnotations.some((item) => item.id === annotationId),
+        id: annotationId,
+        annotations: existingAnnotations.filter((item) => item.id !== annotationId),
+      }),
+      { method: 'DELETE' },
+    );
+  } catch (error) {
+    const latest = await fetchStudioArticleAnnotations(articleId).catch(() => null);
+    if (!latest || latest.fromMock || latest.data.some((item) => item.id === annotationId)) throw error;
+    return { data: { deleted: true, id: annotationId, annotations: latest.data }, fromMock: false };
+  }
+}
+
+// Studio's API counts Unicode code points; DOM selections and JS slices count UTF-16 units.
+export function toStudioOffset(text: string, index: number): number {
+  return Array.from(text.slice(0, index)).length;
+}
+
+export function findNearestTextRange(text: string, excerpt: string, expectedIndex: number) {
+  if (!excerpt) return null;
+  if (text.slice(expectedIndex, expectedIndex + excerpt.length) === excerpt) {
+    return { start: expectedIndex, end: expectedIndex + excerpt.length };
+  }
+  const before = expectedIndex > 0 ? text.lastIndexOf(excerpt, expectedIndex - 1) : -1;
+  const after = text.indexOf(excerpt, expectedIndex);
+  const index = before >= 0 && (after < 0 || expectedIndex - before <= after - expectedIndex)
+    ? before
+    : after;
+  return index < 0 ? null : { start: index, end: index + excerpt.length };
+}
+
+export function resolveStudioAnnotationRange(markdown: string, annotation: ArticleAnnotation) {
+  let expectedIndex = 0;
+  let characterIndex = 0;
+  for (const character of markdown) {
+    if (characterIndex === annotation.start_offset) break;
+    expectedIndex += character.length;
+    characterIndex += 1;
+  }
+  const excerpt = annotation.status === 'applied' ? annotation.revised_text : annotation.selected_text;
+  return findNearestTextRange(markdown, excerpt, expectedIndex);
+}
+
+function reviseFallbackSelection(text: string, comment: string, citations: CitationItem[]) {
+  const leading = text.match(/^\s*/)?.[0] ?? '';
+  const trailing = text.match(/\s*$/)?.[0] ?? '';
+  const original = text.trim();
+  let revised = original
+    .replace(/需要指出的是[，,]?|值得注意的是[，,]?|在某种程度上[，,]?/g, '')
+    .replace(/毫无疑问[，,]?|(?:十分|极其)(?=明确|重要|显著|复杂|严重)/g, '')
+    .replace(/进行分析/g, '分析')
+    .replace(/进行核对/g, '核对');
+  let reason = '精简选段表述，保留原意与引用。';
+
+  if (/清单|列表|分点/.test(comment)) {
+    const lines = revised.match(/[^。！？\n]+[。！？]?/g) ?? [revised];
+    revised = lines.map((line) => `- ${line.trim().replace(/^[-*+]\s+/, '')}`).join('\n');
+    reason = '把选段拆成逐条可读的清单。';
+  } else if (/数据|论据|案例|证据/.test(comment)) {
+    const evidence = citations.find((citation) => citation.snippet && revised.includes(`[${citation.ref_index}]`))
+      ?? citations.find((citation) => citation.snippet);
+    const excerpt = evidence?.snippet.trim().slice(0, 100);
+    revised += excerpt && evidence
+      ? ` 参考资料记录：${excerpt} [${evidence.ref_index}]`
+      : ' 可用实际结果与记录的基线对照，核实这一判断。';
+    reason = '补充可核验的依据或核对方法。';
+  } else if (/张力|犀利|开头/.test(comment)) {
+    revised = `最值得追问的是什么？${revised}`;
+    reason = '在选段开头加入明确的问题，突出阅读重点。';
+  } else if (/克制|中立|客观/.test(comment)) {
+    revised = revised.replace(/必然|一定会/g, '可能').replace(/彻底/g, '');
+    if (revised === original) revised = `从现有信息来看，${revised}`;
+    reason = '收紧判断范围，减少绝对化用语。';
+  } else if (revised === original) {
+    revised = /[；;]/.test(revised)
+      ? revised.replace(/[；;]/g, '。')
+      : `简单来说，${revised}`;
+  }
+  return {
+    revisedText: leading + (revised.trim() || original) + trailing,
+    reason: `离线改写：${reason}`,
+  };
+}
+
+function applyFallbackAnnotation(
+  article: Article,
+  annotations: ArticleAnnotation[],
+  annotation: ArticleAnnotation,
+  markdown: string,
+  comment: string,
+) {
+  const range = resolveStudioAnnotationRange(markdown, annotation);
+  if (!range) throw new Error('未能在当前正文中定位到标注片段，请重新选中文本后添加标注');
+
+  const { revisedText, reason } = reviseFallbackSelection(annotation.selected_text, comment, article.citations);
+  const start = toStudioOffset(markdown, range.start);
+  const oldEnd = toStudioOffset(markdown, range.end);
+  const newEnd = start + Array.from(revisedText).length;
+  const delta = newEnd - oldEnd;
+  const updatedAt = new Date().toISOString();
+  const applied: ArticleAnnotation = {
+    ...annotation,
+    comment,
+    status: 'applied',
+    start_offset: start,
+    end_offset: newEnd,
+    revised_text: revisedText,
+    revision_reason: reason,
+    updated_at: updatedAt,
+  };
+  const nextAnnotations = annotations.map((item) => {
+    if (item.id === annotation.id) return applied;
+    if ((item.variant_id || '') !== (annotation.variant_id || '') || item.status !== 'open' || item.start_offset < oldEnd || delta === 0) {
+      return item;
+    }
+    return {
+      ...item,
+      start_offset: item.start_offset + delta,
+      end_offset: item.end_offset + delta,
+      updated_at: updatedAt,
+    };
+  });
+  return {
+    article: syncActiveVariant({
+      ...article,
+      content_markdown: markdown.slice(0, range.start) + revisedText + markdown.slice(range.end),
+      annotations: nextAnnotations,
+      updated_at: updatedAt,
+    }),
+    annotation: applied,
+    annotations: nextAnnotations,
+  };
+}
+
+export async function applyStudioArticleAnnotation(
+  articleId: number,
+  annotationId: string,
+  payload: { content_markdown?: string; comment?: string },
+  existingArticle: Article,
+  existingAnnotations: ArticleAnnotation[] = existingArticle.annotations ?? [],
+): Promise<{ data: { article: Article; annotation: ArticleAnnotation; annotations: ArticleAnnotation[] }; fromMock: boolean }> {
+  return apiRequestWithFallback(
+    `${annotationPath(articleId, annotationId)}/apply`,
+    () => {
+      const annotation = existingAnnotations.find((item) => item.id === annotationId);
+      if (!annotation || annotation.status !== 'open') throw new Error('未找到待修改的标注');
+      if (existingArticle.selected_variant_id && annotation.variant_id !== existingArticle.selected_variant_id) {
+        throw new Error('请先切换到该标注所属的初稿方案');
+      }
+      return applyFallbackAnnotation(
+        existingArticle,
+        existingAnnotations,
+        annotation,
+        payload.content_markdown ?? existingArticle.content_markdown,
+        payload.comment?.trim() || annotation.comment,
+      );
+    },
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function applyAllStudioArticleAnnotations(
+  articleId: number,
+  payload: { content_markdown?: string; variant_id?: string | null },
+  existingArticle: Article,
+  existingAnnotations: ArticleAnnotation[] = existingArticle.annotations ?? [],
+): Promise<{ data: { article: Article; annotations: ArticleAnnotation[]; applied_count: number; skipped_ids: string[] }; fromMock: boolean }> {
+  return apiRequestWithFallback(
+    `/studio/articles/${articleId}/annotations/apply-all`,
+    () => {
+      const variantId = payload.variant_id ?? existingArticle.selected_variant_id ?? '';
+      const skippedIds: string[] = [];
+      let article = existingArticle;
+      let annotations = existingAnnotations;
+      let markdown = payload.content_markdown ?? article.content_markdown;
+      const pending = existingAnnotations
+        .filter((item) => item.status === 'open' && (item.variant_id || '') === variantId)
+        .map((item) => ({ id: item.id, start: resolveStudioAnnotationRange(markdown, item)?.start ?? markdown.length }))
+        .sort((a, b) => a.start - b.start);
+      for (const { id } of pending) {
+        const annotation = annotations.find((item) => item.id === id);
+        if (!annotation || !resolveStudioAnnotationRange(markdown, annotation)) {
+          skippedIds.push(id);
+          continue;
+        }
+        ({ article, annotations } = applyFallbackAnnotation(article, annotations, annotation, markdown, annotation.comment));
+        markdown = article.content_markdown;
+      }
+      return {
+        article,
+        annotations,
+        applied_count: pending.length - skippedIds.length,
+        skipped_ids: skippedIds,
+      };
+    },
+    { method: 'POST', body: JSON.stringify(payload) },
   );
 }
 

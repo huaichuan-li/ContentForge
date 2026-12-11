@@ -197,6 +197,33 @@ export interface CitationItem {
   snippet: string;
 }
 
+export type AnnotationStatus = 'open' | 'applied' | 'dismissed';
+
+export interface DraftVariant {
+  id: string;
+  label: string;
+  angle_summary: string;
+  title: string;
+  title_options: string[];
+  outline: string[];
+  content_markdown: string;
+  citations: CitationItem[];
+}
+
+export interface ArticleAnnotation {
+  id: string;
+  variant_id: string;
+  selected_text: string;
+  start_offset: number;
+  end_offset: number;
+  comment: string;
+  status: AnnotationStatus;
+  revised_text: string;
+  revision_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Article {
   id: number;
   topic_id: number | null;
@@ -215,6 +242,9 @@ export interface Article {
   self_rating: SelfRating | null;
   review_note: string;
   generation_count: number;
+  draft_variants?: DraftVariant[];
+  selected_variant_id?: string | null;
+  annotations?: ArticleAnnotation[];
   created_at: string;
   updated_at: string;
 }

@@ -1,22 +1,85 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   BookOpen,
   Columns2,
   Eye,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   Pencil,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { Badge, Button, EmptyState, PillChip } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
   type Article,
+  type ArticleAnnotation,
+  type DraftVariant,
   type Template,
 } from '@/shared/types';
-import { MarkdownPreview } from './MarkdownPreview';
+import { findNearestTextRange, toStudioOffset, type CreateAnnotationPayload } from '../api';
+import { DraftVariantsBar } from './DraftVariantsBar';
+import { getMarkdownPreviewSelection, MarkdownPreview } from './MarkdownPreview';
 
 type EditorViewMode = 'edit' | 'split' | 'preview';
+
+export interface FocusSelectionRequest {
+  start: number;
+  end: number;
+}
+
+type SelectionAnnotation = Omit<CreateAnnotationPayload, 'variant_id'>;
+
+interface SelectedExcerpt extends FocusSelectionRequest {
+  text: string;
+  markdown: string;
+  documentKey: string | null;
+  comment: string;
+}
+
+const REWRITE_SUGGESTIONS = ['精简口语化', '补充数据论据', '增强开头张力', '改为清单体', '语气更克制'];
+
+function scrollTextareaToSelection(textarea: HTMLTextAreaElement, start: number) {
+  // Measure wrapped lines with the same typography and available width as the textarea.
+  const computed = window.getComputedStyle(textarea);
+  const mirror = document.createElement('div');
+  Object.assign(mirror.style, {
+    position: 'fixed',
+    top: '0',
+    left: '0',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    boxSizing: 'border-box',
+    width: `${textarea.clientWidth}px`,
+    padding: computed.padding,
+    fontFamily: computed.fontFamily,
+    fontSize: computed.fontSize,
+    fontWeight: computed.fontWeight,
+    lineHeight: computed.lineHeight,
+    letterSpacing: computed.letterSpacing,
+    tabSize: computed.tabSize,
+  });
+  const marker = document.createElement('span');
+  marker.textContent = textarea.value.slice(start) || '\u200b';
+  mirror.append(textarea.value.slice(0, start), marker);
+  document.body.append(mirror);
+  const offset = marker.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
+  mirror.remove();
+  textarea.scrollIntoView({ block: 'nearest' });
+  textarea.scrollTop = Math.max(0, offset - textarea.clientHeight / 3);
+}
+
+function rawOffset(markdown: string, textareaOffset: number): number {
+  let offset = textareaOffset;
+  for (const match of markdown.matchAll(/\r\n/g)) {
+    if (match.index >= offset) break;
+    offset += 1;
+  }
+  return offset;
+}
 
 interface DraftEditorPaneProps {
   article: Article | null;
@@ -26,6 +89,19 @@ interface DraftEditorPaneProps {
   activeRefIndex: number | null;
   focusMode: boolean;
   isGenerating: boolean;
+  variants: DraftVariant[];
+  selectedVariantId: string | null;
+  switchingVariant: boolean;
+  annotations: ArticleAnnotation[];
+  activeAnnotationId: string | null;
+  focusSelectionRequest: FocusSelectionRequest | null;
+  isCreatingAnnotation: boolean;
+  isApplyingAnnotationId: string | null;
+  actionsDisabled: boolean;
+  onSelectVariant: (variantId: string) => Promise<boolean>;
+  onCreateAnnotation: (selection: SelectionAnnotation) => Promise<boolean>;
+  onQuickRewriteSelection: (selection: SelectionAnnotation) => Promise<boolean>;
+  onAnnotationClick: (annotation: ArticleAnnotation) => void;
   onTitleChange: (next: string) => void;
   onMarkdownChange: (next: string) => void;
   onCursorChange?: (cursorPos: number) => void;
@@ -42,6 +118,19 @@ export function DraftEditorPane({
   activeRefIndex,
   focusMode,
   isGenerating,
+  variants,
+  selectedVariantId,
+  switchingVariant,
+  annotations,
+  activeAnnotationId,
+  focusSelectionRequest,
+  isCreatingAnnotation,
+  isApplyingAnnotationId,
+  actionsDisabled,
+  onSelectVariant,
+  onCreateAnnotation,
+  onQuickRewriteSelection,
+  onAnnotationClick,
   onTitleChange,
   onMarkdownChange,
   onCursorChange,
@@ -50,6 +139,140 @@ export function DraftEditorPane({
   onToggleFocusMode,
 }: DraftEditorPaneProps) {
   const [viewMode, setViewMode] = useState<EditorViewMode>('edit');
+  const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const selectingPreview = useRef(false);
+  const barRef = useRef<HTMLFormElement>(null);
+  const handledRequest = useRef<FocusSelectionRequest | null>(null);
+  const [submitting, setSubmitting] = useState<'create' | 'rewrite' | null>(null);
+  const documentKey = article && `${article.id}:${article.generation_count}:${selectedVariantId ?? ''}`;
+  const selection = selectedExcerpt?.markdown === draftMarkdown && selectedExcerpt.documentKey === documentKey
+    ? selectedExcerpt
+    : null;
+  const selectedCount = selection ? Array.from(selection.text).length : 0;
+  const selectionTooLong = selectedCount > 4000;
+
+  const captureRange = useCallback((start: number, end: number) => {
+    const rawText = draftMarkdown.slice(start, end);
+    const text = rawText.trim();
+    if (Array.from(text).length < 2) {
+      setSelectedExcerpt(null);
+      return;
+    }
+    const from = start + rawText.length - rawText.trimStart().length;
+    const to = from + text.length;
+    setSelectedExcerpt((current) => current?.start === from && current.end === to &&
+      current.markdown === draftMarkdown && current.documentKey === documentKey
+      ? current
+      : { start: from, end: to, text, markdown: draftMarkdown, documentKey, comment: '' });
+  }, [draftMarkdown, documentKey]);
+
+  const captureTextareaSelection = (textarea: HTMLTextAreaElement) => {
+    const start = rawOffset(draftMarkdown, textarea.selectionStart);
+    const end = rawOffset(draftMarkdown, textarea.selectionEnd);
+    onCursorChange?.(start);
+    captureRange(start, end);
+  };
+
+  const capturePreviewSelection = useCallback((clearCollapsed = false) => {
+    if (selectingPreview.current || barRef.current?.contains(document.activeElement)) return;
+    const container = previewRef.current;
+    const browserSelection = window.getSelection();
+    if (!container || !browserSelection) return;
+    if (browserSelection.isCollapsed) {
+      if (clearCollapsed) setSelectedExcerpt(null);
+      return;
+    }
+
+    const mapped = getMarkdownPreviewSelection(container, browserSelection);
+    if (!mapped) return;
+    const nearest = findNearestTextRange(draftMarkdown, browserSelection.toString().trim(), mapped.start);
+    const range = nearest && nearest.start >= mapped.start && nearest.end <= mapped.end ? nearest : mapped;
+    captureRange(range.start, range.end);
+  }, [captureRange, draftMarkdown]);
+
+  useEffect(() => {
+    if (viewMode === 'edit') return;
+    const onSelectionChange = () => capturePreviewSelection();
+    const finishPointerSelection = (event: PointerEvent) => {
+      if (!selectingPreview.current) return;
+      selectingPreview.current = false;
+      capturePreviewSelection(event.target instanceof Node && Boolean(previewRef.current?.contains(event.target)));
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    window.addEventListener('pointerup', finishPointerSelection);
+    window.addEventListener('pointercancel', finishPointerSelection);
+    return () => {
+      selectingPreview.current = false;
+      document.removeEventListener('selectionchange', onSelectionChange);
+      window.removeEventListener('pointerup', finishPointerSelection);
+      window.removeEventListener('pointercancel', finishPointerSelection);
+    };
+  }, [capturePreviewSelection, viewMode]);
+
+  useEffect(() => {
+    if (!focusSelectionRequest || handledRequest.current === focusSelectionRequest) return;
+    if (viewMode === 'preview') {
+      setViewMode('edit');
+      return;
+    }
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const { start, end } = focusSelectionRequest;
+    const normalizeOffset = (offset: number) => draftMarkdown.slice(0, offset).replace(/\r\n/g, '\n').length;
+    const frame = window.requestAnimationFrame(() => {
+      handledRequest.current = focusSelectionRequest;
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(normalizeOffset(start), normalizeOffset(end));
+      scrollTextareaToSelection(textarea, textarea.selectionStart);
+      onCursorChange?.(start);
+      captureRange(start, end);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [captureRange, draftMarkdown, focusSelectionRequest, onCursorChange, viewMode]);
+
+  const clearSelection = () => {
+    setSelectedExcerpt(null);
+    const textarea = textareaRef.current;
+    if (textarea) textarea.setSelectionRange(textarea.selectionEnd, textarea.selectionEnd);
+    const browserSelection = window.getSelection();
+    if (browserSelection && previewRef.current?.contains(browserSelection.anchorNode)) browserSelection.removeAllRanges();
+  };
+
+  const selectView = (mode: EditorViewMode) => {
+    if (viewMode !== mode) clearSelection();
+    setViewMode(mode);
+  };
+
+  const handleMarkdownChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    setSelectedExcerpt(null);
+    onMarkdownChange(event.target.value);
+    onCursorChange?.(event.currentTarget.selectionStart);
+  };
+
+  const setSelectionComment = (comment: string) => {
+    setSelectedExcerpt((current) => current ? { ...current, comment } : current);
+  };
+
+  const submitSelection = async (mode: 'create' | 'rewrite') => {
+    if (!selection || selectionTooLong || actionsDisabled || submitting) return;
+    const comment = selection.comment.trim() || (mode === 'rewrite' ? '精简口语化，保留原意与引用' : '');
+    if (!comment) return;
+    const submit = mode === 'create' ? onCreateAnnotation : onQuickRewriteSelection;
+    setSubmitting(mode);
+    try {
+      const created = await submit({
+        selected_text: selection.text,
+        start_offset: toStudioOffset(draftMarkdown, selection.start),
+        end_offset: toStudioOffset(draftMarkdown, selection.end),
+        comment,
+      });
+      if (created) clearSelection();
+    } finally {
+      setSubmitting(null);
+    }
+  };
 
   if (!article) {
     return (
@@ -67,7 +290,7 @@ export function DraftEditorPane({
                 icon={<Sparkles className="h-4 w-4" />}
                 onClick={onGenerateFirstDraft}
               >
-                一键生成初稿
+                生成 3 套初稿方案
               </Button>
             }
           />
@@ -98,12 +321,11 @@ export function DraftEditorPane({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[#fdfbfa]">
-      {/* Clean Mode Sub-Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-1.5">
           <PillChip
             active={viewMode === 'edit'}
-            onClick={() => setViewMode('edit')}
+            onClick={() => selectView('edit')}
             icon={<Pencil className="h-3.5 w-3.5" />}
             className="px-3 py-1 text-[13px]"
           >
@@ -111,7 +333,7 @@ export function DraftEditorPane({
           </PillChip>
           <PillChip
             active={viewMode === 'split'}
-            onClick={() => setViewMode('split')}
+            onClick={() => selectView('split')}
             icon={<Columns2 className="h-3.5 w-3.5" />}
             className="hidden px-3 py-1 text-[13px] md:inline-flex"
           >
@@ -119,7 +341,7 @@ export function DraftEditorPane({
           </PillChip>
           <PillChip
             active={viewMode === 'preview'}
-            onClick={() => setViewMode('preview')}
+            onClick={() => selectView('preview')}
             icon={<Eye className="h-3.5 w-3.5" />}
             className="px-3 py-1 text-[13px]"
           >
@@ -153,7 +375,16 @@ export function DraftEditorPane({
         </div>
       </div>
 
-      {/* Slim Horizontal Citation Quick-Bar */}
+      {variants.length > 0 && (
+        <DraftVariantsBar
+          variants={variants}
+          selectedVariantId={selectedVariantId}
+          switchingVariant={switchingVariant}
+          disabled={actionsDisabled}
+          onSelectVariant={onSelectVariant}
+        />
+      )}
+
       {article.citations.length > 0 && (
         <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#e5e3de] bg-[#faf8f5]/75 px-4 py-2 sm:px-6">
           <span className="shrink-0 text-[11px] font-normal text-[#92918b]">
@@ -197,7 +428,70 @@ export function DraftEditorPane({
         </div>
       )}
 
-      {/* Main Long-Form Writing / Reading / Split Surface */}
+      {selection && (
+        <form
+          ref={barRef}
+          aria-label="选中文本操作"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitSelection('create');
+          }}
+          className="shrink-0 space-y-2 border-b border-[#d1d1cd] bg-[#f4f1ea] px-4 py-2.5 sm:px-6"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-[13px] font-medium text-[#27251e]" title={selection.text}>
+              已选中 {selectedCount} 字：「{selection.text}」
+            </p>
+            <Button variant="ghost" size="xs" icon={<X className="h-3.5 w-3.5" />} aria-label="清除选区" onClick={clearSelection} />
+          </div>
+          <div className="flex gap-1 overflow-x-auto pb-0.5">
+            {REWRITE_SUGGESTIONS.map((suggestion) => (
+              <PillChip
+                key={suggestion}
+                active={selection.comment === suggestion}
+                disabled={actionsDisabled}
+                onClick={() => setSelectionComment(suggestion)}
+                className="px-2 py-0.5 text-[11px]"
+              >
+                {suggestion}
+              </PillChip>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              value={selection.comment}
+              onChange={(event) => setSelectionComment(event.target.value)}
+              maxLength={1000}
+              aria-label="标注或改写建议"
+              placeholder="输入修改建议，或选择上方指令"
+              readOnly={actionsDisabled}
+              className="h-8 min-w-[160px] flex-1 rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 text-[13px] text-[#27251e] placeholder:text-[#72706b] focus:border-[#016a71] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              disabled={actionsDisabled || selectionTooLong || !selection.comment.trim()}
+              loading={submitting === 'create' && isCreatingAnnotation}
+              icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
+            >
+              添加标注
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={actionsDisabled || selectionTooLong}
+              loading={submitting === 'rewrite' && (isCreatingAnnotation || isApplyingAnnotationId !== null)}
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={() => void submitSelection('rewrite')}
+            >
+              选中即改（AI 修改此段）
+            </Button>
+          </div>
+          {selectionTooLong && <p className="text-[12px] text-[#72706b]">每条标注最多选择 4000 字。</p>}
+        </form>
+      )}
+
       {viewMode === 'edit' && (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div
@@ -209,26 +503,20 @@ export function DraftEditorPane({
               id="studio-title-input"
               type="text"
               value={draftTitle}
+              readOnly={actionsDisabled}
               onChange={(e) => onTitleChange(e.target.value)}
               placeholder="输入或精修最终文章标题..."
               aria-label="文章标题"
               className="shrink-0 border-b border-[#e5e3de] bg-transparent pb-3 text-[22px] font-medium leading-[1.35] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71] focus:outline-none"
             />
             <textarea
+              ref={textareaRef}
               value={draftMarkdown}
-              onChange={(e) => {
-                onMarkdownChange(e.target.value);
-                onCursorChange?.(e.currentTarget.selectionStart ?? e.target.value.length);
-              }}
-              onSelect={(e) =>
-                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-              }
-              onClick={(e) =>
-                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-              }
-              onKeyUp={(e) =>
-                onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-              }
+              readOnly={actionsDisabled}
+              onChange={handleMarkdownChange}
+              onSelect={(e) => captureTextareaSelection(e.currentTarget)}
+              onClick={(e) => captureTextareaSelection(e.currentTarget)}
+              onKeyUp={(e) => captureTextareaSelection(e.currentTarget)}
               placeholder="在此专注撰写与精修长文正文..."
               aria-label="正文 Markdown 编辑器"
               className="mt-4 min-h-[480px] flex-1 w-full resize-none bg-transparent pb-12 text-[15px] font-normal leading-[1.85] text-[#27251e] placeholder:text-[#92918b] focus:outline-none"
@@ -244,6 +532,7 @@ export function DraftEditorPane({
               id="studio-title-input"
               type="text"
               value={draftTitle}
+              readOnly={actionsDisabled}
               onChange={(e) => onTitleChange(e.target.value)}
               placeholder="输入或精修最终文章标题..."
               aria-label="文章标题"
@@ -251,29 +540,22 @@ export function DraftEditorPane({
             />
           </div>
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5e3de] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 divide-y divide-[#e5e3de] lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
             <div className="flex min-h-0 flex-col bg-[#faf8f5]/45">
               <div className="shrink-0 border-b border-[#e5e3de] px-5 py-2 text-[11px] font-normal text-[#92918b]">
                 Markdown 编辑区
               </div>
               <textarea
+                ref={textareaRef}
                 value={draftMarkdown}
-                onChange={(e) => {
-                  onMarkdownChange(e.target.value);
-                  onCursorChange?.(e.currentTarget.selectionStart ?? e.target.value.length);
-                }}
-                onSelect={(e) =>
-                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-                }
-                onClick={(e) =>
-                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-                }
-                onKeyUp={(e) =>
-                  onCursorChange?.(e.currentTarget.selectionStart ?? 0)
-                }
+                readOnly={actionsDisabled}
+                onChange={handleMarkdownChange}
+                onSelect={(e) => captureTextareaSelection(e.currentTarget)}
+                onClick={(e) => captureTextareaSelection(e.currentTarget)}
+                onKeyUp={(e) => captureTextareaSelection(e.currentTarget)}
                 placeholder="在此精修正文 Markdown..."
                 aria-label="正文 Markdown 编辑器"
-                className="min-h-[340px] flex-1 w-full resize-none overflow-y-auto bg-transparent px-5 py-4 font-mono text-[14px] font-normal leading-[1.75] text-[#27251e] placeholder:text-[#92918b] focus:outline-none"
+                className="min-h-0 flex-1 w-full resize-none overflow-y-auto bg-transparent px-5 py-4 font-mono text-[14px] font-normal leading-[1.75] text-[#27251e] placeholder:text-[#92918b] focus:outline-none"
               />
             </div>
 
@@ -281,13 +563,18 @@ export function DraftEditorPane({
               <div className="mb-3 text-[11px] font-normal text-[#92918b]">
                 实时阅读预览
               </div>
-              <MarkdownPreview
-                markdown={draftMarkdown}
-                citations={article.citations}
-                activeRefIndex={activeRefIndex}
-                onCitationClick={onCitationClick}
-                seamless
-              />
+              <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }}>
+                <MarkdownPreview
+                  markdown={draftMarkdown}
+                  citations={article.citations}
+                  activeRefIndex={activeRefIndex}
+                  onCitationClick={onCitationClick}
+                  annotations={annotations}
+                  activeAnnotationId={activeAnnotationId}
+                  onAnnotationClick={onAnnotationClick}
+                  seamless
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -303,12 +590,15 @@ export function DraftEditorPane({
             <h1 className="border-b border-[#e5e3de] pb-3.5 text-[22px] font-medium leading-[1.35] text-[#27251e]">
               {draftTitle || article.title}
             </h1>
-            <div className="pt-5">
+            <div ref={previewRef} onPointerDown={(event) => { selectingPreview.current = event.pointerType === 'mouse'; }} className="pt-5">
               <MarkdownPreview
                 markdown={draftMarkdown}
                 citations={article.citations}
                 activeRefIndex={activeRefIndex}
                 onCitationClick={onCitationClick}
+                annotations={annotations}
+                activeAnnotationId={activeAnnotationId}
+                onAnnotationClick={onAnnotationClick}
                 seamless
               />
             </div>

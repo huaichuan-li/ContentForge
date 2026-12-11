@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import type { CitationItem } from '@/shared/types';
+import { useMemo, type ReactNode } from 'react';
+import type { ArticleAnnotation, CitationItem } from '@/shared/types';
+import { resolveStudioAnnotationRange } from '../api';
 
 interface MarkdownPreviewProps {
   markdown: string;
@@ -7,213 +8,262 @@ interface MarkdownPreviewProps {
   activeRefIndex: number | null;
   onCitationClick: (refIndex: number) => void;
   seamless?: boolean;
+  annotations?: ArticleAnnotation[];
+  activeAnnotationId?: string | null;
+  onAnnotationClick?: (annotation: ArticleAnnotation) => void;
 }
+
+interface SourceLine {
+  text: string;
+  offset: number;
+}
+
+interface AnnotationRange {
+  start: number;
+  end: number;
+  annotation: ArticleAnnotation;
+}
+
+type InlineOptions = Pick<MarkdownPreviewProps, 'citations' | 'activeRefIndex' | 'onCitationClick' | 'activeAnnotationId' | 'onAnnotationClick'> & {
+  ranges: AnnotationRange[];
+};
 
 const INLINE_TOKEN_REGEX =
   /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\[(\d+)\]|\*[^*]+\*)/g;
 
-function renderInlineNodes(
-  text: string,
-  citations: CitationItem[],
-  activeRefIndex: number | null,
-  onCitationClick: (refIndex: number) => void,
-  keyPrefix: string,
-): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let lastIndex = 0;
-  let tokenIdx = 0;
+// Each rendered text span carries the offset of the matching raw Markdown run.
+export function getMarkdownPreviewSelection(container: HTMLElement, selection: Selection) {
+  if (selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return null;
 
-  for (const match of text.matchAll(INLINE_TOKEN_REGEX)) {
-    const matchIndex = match.index ?? 0;
-    if (matchIndex > lastIndex) {
-      nodes.push(text.slice(lastIndex, matchIndex));
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let start: number | undefined;
+  let end: number | undefined;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const offset = node.parentElement?.dataset.markdownOffset;
+    if (offset === undefined || !range.intersectsNode(node)) continue;
+    const from = range.startContainer === node ? range.startOffset : 0;
+    const to = range.endContainer === node ? range.endOffset : node.textContent?.length ?? 0;
+    if (from >= to) continue;
+    start ??= Number(offset) + from;
+    end = Number(offset) + to;
+  }
+  return start === undefined || end === undefined ? null : { start, end };
+}
+
+function renderSourceText(
+  part: string,
+  offset: number,
+  options: InlineOptions,
+  highlight: boolean,
+): ReactNode {
+  const spans: ReactNode[] = [];
+  const end = offset + part.length;
+  let cursor = offset;
+
+  const appendText = (from: number, to: number) => {
+    if (from < to) {
+      spans.push(<span key={from} data-markdown-offset={from}>{part.slice(from - offset, to - offset)}</span>);
     }
+  };
 
-    const token = match[0];
-    const citationNumStr = match[2];
-    const key = `${keyPrefix}-${tokenIdx++}`;
-
-    if (citationNumStr !== undefined) {
-      const refNum = Number(citationNumStr);
-      const matchedCitation = citations.find((c) => c.ref_index === refNum);
-      const isActive = activeRefIndex === refNum;
-      const tooltip = matchedCitation
-        ? `[${refNum}] ${matchedCitation.source_name} · ${matchedCitation.title}（点击定位左侧原文核验）`
-        : `定位来源 [${refNum}]`;
-
-      nodes.push(
-        <button
-          key={key}
-          type="button"
-          onClick={() => onCitationClick(refNum)}
-          title={tooltip}
-          className={`mx-0.5 inline-flex items-center rounded-full border px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium transition-colors ${
-            isActive
-              ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-              : 'border-[#d1d1cd] bg-[#f2efe9] text-[#27251e] hover:border-[#016a71] hover:bg-[#016a71] hover:text-[#faf8f5]'
-          }`}
-        >
-          [{refNum}]
-        </button>,
-      );
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      nodes.push(
-        <strong key={key} className="font-medium text-[#000000]">
-          {renderInlineNodes(
-            token.slice(2, -2),
-            citations,
-            activeRefIndex,
-            onCitationClick,
-            `${key}-b`,
-          )}
-        </strong>,
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(
-        <code
-          key={key}
-          className="rounded-[6px] border border-[#e5e3de] bg-[#f4f1ea] px-1.5 py-0.5 font-mono text-[13px] text-[#27251e]"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith('[') && token.includes('](') && token.endsWith(')')) {
-      const splitIdx = token.indexOf('](');
-      const label = token.slice(1, splitIdx);
-      const href = token.slice(splitIdx + 2, -1);
-      nodes.push(
-        <a
-          key={key}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
-        >
-          {label}
-        </a>,
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      nodes.push(
-        <em key={key} className="italic text-[#72706b]">
-          {token.slice(1, -1)}
-        </em>,
-      );
-    } else {
-      nodes.push(token);
-    }
-
-    lastIndex = matchIndex + token.length;
+  for (const range of highlight ? options.ranges : []) {
+    if (range.start >= end) break;
+    if (range.end <= cursor) continue;
+    const from = Math.max(cursor, range.start);
+    const to = Math.min(end, range.end);
+    const annotation = range.annotation;
+    const onClick = options.onAnnotationClick;
+    appendText(cursor, from);
+    spans.push(
+      <mark
+        key={from}
+        data-markdown-offset={from}
+        title={annotation.comment}
+        role={onClick ? 'button' : undefined}
+        tabIndex={onClick ? 0 : undefined}
+        onClick={() => {
+          if (window.getSelection()?.isCollapsed !== false) onClick?.(annotation);
+        }}
+        onKeyDown={(event) => {
+          if (onClick && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            onClick(annotation);
+          }
+        }}
+        className={`cursor-pointer rounded-[3px] border-b border-dashed border-[#016a71] px-0.5 text-[#27251e] focus-visible:outline-[#016a71] ${
+          options.activeAnnotationId === annotation.id ? 'bg-[#016a71]/25' : 'bg-[#016a71]/[0.12]'
+        }`}
+      >
+        {part.slice(from - offset, to - offset)}
+      </mark>,
+    );
+    cursor = to;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
+  appendText(cursor, end);
+  return spans;
+}
 
-  return nodes;
+function renderInlineNodes(lines: SourceLine[], options: InlineOptions): ReactNode[] {
+  const text = lines.map((line) => line.text).join(' ');
+  let inlineOffset = 0;
+  const runs = lines.map((line) => {
+    const start = inlineOffset;
+    const end = start + line.text.length;
+    inlineOffset = end + 1;
+    return { ...line, start, end };
+  });
+
+  const renderText = (start: number, end: number, highlight = true): ReactNode[] => {
+    const parts: ReactNode[] = [];
+    let cursor = start;
+    for (const run of runs) {
+      if (run.start >= end) break;
+      if (run.end <= cursor) continue;
+      const from = Math.max(cursor, run.start);
+      const to = Math.min(end, run.end);
+      if (cursor < from) parts.push(text.slice(cursor, from));
+      const offset = run.offset + from - run.start;
+      parts.push(<span key={`source-${offset}`}>{renderSourceText(text.slice(from, to), offset, options, highlight)}</span>);
+      cursor = to;
+    }
+    if (cursor < end) parts.push(text.slice(cursor, end));
+    return parts;
+  };
+
+  const renderInline = (start: number, end: number): ReactNode[] => {
+    const nodes: ReactNode[] = [];
+    let lastIndex = start;
+    for (const match of text.slice(start, end).matchAll(INLINE_TOKEN_REGEX)) {
+      const index = start + match.index;
+      const token = match[0];
+      const tokenEnd = index + token.length;
+      const refNum = match[2] === undefined ? null : Number(match[2]);
+      nodes.push(...renderText(lastIndex, index));
+
+      if (refNum !== null) {
+        const citation = options.citations.find((item) => item.ref_index === refNum);
+        const tooltip = citation
+          ? `[${refNum}] ${citation.source_name} · ${citation.title}（点击定位左侧原文核验）`
+          : `定位来源 [${refNum}]`;
+        nodes.push(
+          <button
+            key={index}
+            type="button"
+            onClick={() => options.onCitationClick(refNum)}
+            title={tooltip}
+            className={`mx-0.5 inline-flex items-center rounded-full border px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium transition-colors ${
+              options.activeRefIndex === refNum
+                ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
+                : 'border-[#d1d1cd] bg-[#f2efe9] text-[#27251e] hover:border-[#016a71] hover:bg-[#016a71] hover:text-[#faf8f5]'
+            }`}
+          >
+            {renderText(index, tokenEnd, false)}
+          </button>,
+        );
+      } else if (token.startsWith('**')) {
+        nodes.push(<strong key={index} className="font-medium text-[#27251e]">{renderInline(index + 2, tokenEnd - 2)}</strong>);
+      } else if (token.startsWith('`')) {
+        nodes.push(
+          <code key={index} className="rounded-[6px] border border-[#e5e3de] bg-[#f4f1ea] px-1.5 py-0.5 font-mono text-[13px] text-[#27251e]">
+            {renderText(index + 1, tokenEnd - 1)}
+          </code>,
+        );
+      } else if (token.startsWith('[')) {
+        const splitIndex = token.indexOf('](');
+        nodes.push(
+          <a
+            key={index}
+            href={token.slice(splitIndex + 2, -1)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
+          >
+            {renderText(index + 1, index + splitIndex, false)}
+          </a>,
+        );
+      } else {
+        nodes.push(<em key={index} className="italic text-[#72706b]">{renderText(index + 1, tokenEnd - 1)}</em>);
+      }
+
+      lastIndex = tokenEnd;
+    }
+
+    nodes.push(...renderText(lastIndex, end));
+    return nodes;
+  };
+
+  return renderInline(0, text.length);
 }
 
 type BlockItem =
-  | { type: 'h1' | 'h2' | 'h3'; text: string }
+  | { type: 'h1' | 'h2' | 'h3' | 'blockquote' | 'ul' | 'ol' | 'p'; lines: SourceLine[] }
   | { type: 'hr' }
-  | { type: 'image'; alt: string; url: string }
-  | { type: 'blockquote'; lines: string[] }
-  | { type: 'ul'; items: string[] }
-  | { type: 'ol'; items: string[] }
-  | { type: 'p'; text: string };
+  | { type: 'image'; alt: string; url: string };
 
 function isSafeMarkdownImageUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(
-    trimmed,
-  );
+  return /^(https?:\/\/[^\s<>"]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(url);
 }
 
 function parseBlocks(markdown: string): BlockItem[] {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  let offset = 0;
+  const lines = markdown.split(/\r\n?|\n/).map((rawLine) => {
+    const line = { text: rawLine.trim(), offset: offset + rawLine.length - rawLine.trimStart().length };
+    offset += rawLine.length + (markdown.startsWith('\r\n', offset + rawLine.length) ? 2 : 1);
+    return line;
+  });
   const blocks: BlockItem[] = [];
+  const withoutPrefix = (line: SourceLine, length: number): SourceLine => ({
+    text: line.text.slice(length),
+    offset: line.offset + length,
+  });
+  const imagePattern = /^!\[([^\]]*)\]\((\S+)\)$/;
+  const headingPattern = /^(#{1,3}) /;
+  const dividerPattern = /^(---+|\*\*\*+)$/;
+  const groupedBlocks = [
+    { type: 'blockquote', prefix: /^> / },
+    { type: 'ul', prefix: /^[-*+]\s+/ },
+    { type: 'ol', prefix: /^\d+\.\s+/ },
+  ] as const;
 
-  let i = 0;
-  while (i < lines.length) {
-    const trimmed = lines[i].trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index++];
+    if (!line.text) continue;
+    const heading = line.text.match(headingPattern);
+    const image = line.text.match(imagePattern);
+    const group = groupedBlocks.find(({ prefix }) => prefix.test(line.text));
 
-    if (/^---+$/.test(trimmed) || /^\*\*\*+$/.test(trimmed)) {
+    if (dividerPattern.test(line.text)) {
       blocks.push({ type: 'hr' });
-      i += 1;
-      continue;
-    }
-
-    if (trimmed.startsWith('### ')) {
-      blocks.push({ type: 'h3', text: trimmed.slice(4) });
-      i += 1;
-      continue;
-    }
-    if (trimmed.startsWith('## ')) {
-      blocks.push({ type: 'h2', text: trimmed.slice(3) });
-      i += 1;
-      continue;
-    }
-    if (trimmed.startsWith('# ')) {
-      blocks.push({ type: 'h1', text: trimmed.slice(2) });
-      i += 1;
-      continue;
-    }
-
-    if (trimmed.startsWith('> ')) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].trim().startsWith('> ')) {
-        quoteLines.push(lines[i].trim().slice(2));
-        i += 1;
+    } else if (heading) {
+      const type = heading[1].length === 3 ? 'h3' : heading[1].length === 2 ? 'h2' : 'h1';
+      blocks.push({ type, lines: [withoutPrefix(line, heading[0].length)] });
+    } else if (image) {
+      if (isSafeMarkdownImageUrl(image[2])) blocks.push({ type: 'image', alt: image[1].trim(), url: image[2] });
+    } else if (group) {
+      let itemIndex = index - 1;
+      const items: SourceLine[] = [];
+      while (itemIndex < lines.length) {
+        const item = lines[itemIndex];
+        const prefix = item.text.match(group.prefix);
+        if (!prefix) break;
+        items.push(withoutPrefix(item, prefix[0].length));
+        itemIndex += 1;
       }
-      blocks.push({ type: 'blockquote', lines: quoteLines });
-      continue;
-    }
-
-    const imageMatch = trimmed.match(/^!\[([^\]]*)\]\((\S+)\)$/);
-    if (imageMatch) {
-      const alt = imageMatch[1].trim();
-      const url = imageMatch[2].trim();
-      if (isSafeMarkdownImageUrl(url)) {
-        blocks.push({ type: 'image', alt, url });
+      index = itemIndex;
+      blocks.push({ type: group.type, lines: items });
+    } else {
+      const paragraph = [line];
+      while (index < lines.length && lines[index].text &&
+        !/^(#{1,3}\s|> |[-*+]\s|\d+\.\s|---+$|\*\*\*+$)/.test(lines[index].text) &&
+        !imagePattern.test(lines[index].text)) {
+        paragraph.push(lines[index++]);
       }
-      i += 1;
-      continue;
+      blocks.push({ type: 'p', lines: paragraph });
     }
-
-    if (/^[-*+]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*+]\s+/, ''));
-        i += 1;
-      }
-      blocks.push({ type: 'ul', items });
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
-        i += 1;
-      }
-      blocks.push({ type: 'ol', items });
-      continue;
-    }
-
-    const paraLines: string[] = [trimmed];
-    i += 1;
-    while (
-      i < lines.length &&
-      lines[i].trim() !== '' &&
-      !/^(#{1,3}\s|> |[-*+]\s|\d+\.\s|---+$|\*\*\*+$)/.test(lines[i].trim())
-    ) {
-      paraLines.push(lines[i].trim());
-      i += 1;
-    }
-    blocks.push({ type: 'p', text: paraLines.join(' ') });
   }
 
   return blocks;
@@ -225,167 +275,68 @@ export function MarkdownPreview({
   activeRefIndex,
   onCitationClick,
   seamless = false,
+  annotations,
+  activeAnnotationId,
+  onAnnotationClick,
 }: MarkdownPreviewProps) {
-  const blocks = parseBlocks(markdown);
+  const blocks = useMemo(() => parseBlocks(markdown), [markdown]);
+  const ranges = useMemo(() => (annotations ?? []).flatMap((annotation) => {
+    if (annotation.status !== 'open') return [];
+    const range = resolveStudioAnnotationRange(markdown, annotation);
+    return range ? [{ annotation, ...range }] : [];
+  }).sort((a, b) => a.start - b.start || b.end - a.end), [annotations, markdown]);
 
   if (blocks.length === 0) {
     return (
-      <div
-        className={
-          seamless
-            ? 'px-2 py-12 text-center text-[14px] font-normal text-[#92918b]'
-            : 'rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#faf8f5] px-6 py-12 text-center text-[14px] font-normal text-[#92918b]'
-        }
-      >
+      <div className={seamless
+        ? 'px-2 py-12 text-center text-[14px] text-[#92918b]'
+        : 'rounded-[12px] border border-dashed border-[#d1d1cd] bg-[#faf8f5] px-6 py-12 text-center text-[14px] text-[#92918b]'}>
         正文暂为空，请切换到「编辑」或「双栏对照」撰写内容。
       </div>
     );
   }
 
+  const inlineOptions = { citations, activeRefIndex, onCitationClick, activeAnnotationId, onAnnotationClick, ranges };
   return (
-    <article
-      className={
-        seamless
-          ? 'space-y-4 text-[16px] font-normal leading-[1.7] text-[#27251e]'
-          : 'space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]'
-      }
-    >
-      {blocks.map((block, idx) => {
-        const key = `blk-${idx}`;
+    <article className={seamless
+      ? 'space-y-4 text-[16px] font-normal leading-[1.7] text-[#27251e]'
+      : 'space-y-4 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5]/60 px-6 py-6 text-[16px] font-normal leading-[1.65] text-[#27251e]'}>
+      {blocks.map((block, index) => {
         switch (block.type) {
           case 'h1':
-            return (
-              <h1
-                key={key}
-                className="text-[20px] font-medium leading-[1.35] text-[#27251e]"
-              >
-                {renderInlineNodes(
-                  block.text,
-                  citations,
-                  activeRefIndex,
-                  onCitationClick,
-                  key,
-                )}
-              </h1>
-            );
+            return <h1 key={index} className="text-[20px] font-medium leading-[1.35]">{renderInlineNodes(block.lines, inlineOptions)}</h1>;
           case 'h2':
-            return (
-              <h2
-                key={key}
-                className="mt-6 border-l-2 border-[#27251e] pl-3 text-[17px] font-medium leading-[1.4] text-[#27251e]"
-              >
-                {renderInlineNodes(
-                  block.text,
-                  citations,
-                  activeRefIndex,
-                  onCitationClick,
-                  key,
-                )}
-              </h2>
-            );
+            return <h2 key={index} className="mt-6 border-l-2 border-[#27251e] pl-3 text-[17px] font-medium leading-[1.4]">{renderInlineNodes(block.lines, inlineOptions)}</h2>;
           case 'h3':
-            return (
-              <h3
-                key={key}
-                className="mt-4 text-[15px] font-medium leading-[1.45] text-[#27251e]"
-              >
-                {renderInlineNodes(
-                  block.text,
-                  citations,
-                  activeRefIndex,
-                  onCitationClick,
-                  key,
-                )}
-              </h3>
-            );
+            return <h3 key={index} className="mt-4 text-[15px] font-medium leading-[1.45]">{renderInlineNodes(block.lines, inlineOptions)}</h3>;
           case 'hr':
-            return <hr key={key} className="my-4 border-[#e5e3de]" />;
+            return <hr key={index} className="my-4 border-[#e5e3de]" />;
           case 'image':
             return (
-              <figure key={key} className="my-4 space-y-2">
+              <figure key={index} className="my-4 space-y-2">
                 <div className="overflow-hidden rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-1.5">
-                  <img
-                    src={block.url}
-                    alt={block.alt || '文章配图'}
-                    className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain"
-                  />
+                  <img src={block.url} alt={block.alt || '文章配图'} className="mx-auto max-h-[420px] w-full rounded-[8px] object-contain" />
                 </div>
-                {block.alt ? (
-                  <figcaption className="text-center text-[12px] font-normal text-[#92918b]">
-                    {block.alt}
-                  </figcaption>
-                ) : null}
+                {block.alt && <figcaption className="text-center text-[12px] text-[#92918b]">{block.alt}</figcaption>}
               </figure>
             );
           case 'blockquote':
             return (
-              <blockquote
-                key={key}
-                className="rounded-r-[12px] border-l-2 border-[#d1d1cd] bg-[#f4f1ea] px-4 py-3 text-[14px] leading-[1.6] text-[#72706b]"
-              >
-                {block.lines.map((line, lIdx) => (
-                  <p key={`${key}-q-${lIdx}`}>
-                    {renderInlineNodes(
-                      line,
-                      citations,
-                      activeRefIndex,
-                      onCitationClick,
-                      `${key}-q-${lIdx}`,
-                    )}
-                  </p>
-                ))}
+              <blockquote key={index} className="rounded-r-[12px] border-l-2 border-[#d1d1cd] bg-[#f4f1ea] px-4 py-3 text-[14px] leading-[1.6] text-[#72706b]">
+                {block.lines.map((line) => <p key={line.offset}>{renderInlineNodes([line], inlineOptions)}</p>)}
               </blockquote>
             );
           case 'ul':
+          case 'ol': {
+            const List = block.type;
             return (
-              <ul
-                key={key}
-                className="list-disc space-y-1.5 pl-5 text-[#27251e]"
-              >
-                {block.items.map((item, iIdx) => (
-                  <li key={`${key}-li-${iIdx}`}>
-                    {renderInlineNodes(
-                      item,
-                      citations,
-                      activeRefIndex,
-                      onCitationClick,
-                      `${key}-li-${iIdx}`,
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <List key={index} className={`space-y-1.5 pl-5 ${List === 'ol' ? 'list-decimal' : 'list-disc'}`}>
+                {block.lines.map((line) => <li key={line.offset}>{renderInlineNodes([line], inlineOptions)}</li>)}
+              </List>
             );
-          case 'ol':
-            return (
-              <ol
-                key={key}
-                className="list-decimal space-y-1.5 pl-5 text-[#27251e]"
-              >
-                {block.items.map((item, iIdx) => (
-                  <li key={`${key}-ol-${iIdx}`}>
-                    {renderInlineNodes(
-                      item,
-                      citations,
-                      activeRefIndex,
-                      onCitationClick,
-                      `${key}-ol-${iIdx}`,
-                    )}
-                  </li>
-                ))}
-              </ol>
-            );
+          }
           case 'p':
-            return (
-              <p key={key} className="text-[#27251e]">
-                {renderInlineNodes(
-                  block.text,
-                  citations,
-                  activeRefIndex,
-                  onCitationClick,
-                  key,
-                )}
-              </p>
-            );
+            return <p key={index}>{renderInlineNodes(block.lines, inlineOptions)}</p>;
         }
       })}
     </article>

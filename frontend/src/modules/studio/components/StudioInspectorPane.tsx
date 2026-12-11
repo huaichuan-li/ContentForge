@@ -4,6 +4,7 @@ import {
   ImagePlus,
   ListTree,
   MessageSquarePlus,
+  MessageSquareText,
   Plus,
   RefreshCw,
   Sparkles,
@@ -18,7 +19,10 @@ import {
   type Template,
 } from '@/shared/types';
 import type { GenerateImagePayload } from '../api';
+import { StudioAnnotationsPanel, type StudioAnnotationsPanelProps } from './StudioAnnotationsPanel';
 import { StudioImagePanel } from './StudioImagePanel';
+
+export type StudioInspectorTab = 'assistant' | 'annotations' | 'images';
 
 interface StudioInspectorPaneProps {
   article: Article | null;
@@ -28,11 +32,14 @@ interface StudioInspectorPaneProps {
   draftOutline: string[];
   personalViewpoint: string;
   isRegenerating: boolean;
-  activeTab: 'assistant' | 'images';
+  actionsDisabled: boolean;
+  activeTab: StudioInspectorTab;
+  annotationPanel: StudioAnnotationsPanelProps;
+  openAnnotationCount: number;
   imageConfig: StudioImageConfig | null;
   articleImages: StudioGeneratedImage[];
   isGeneratingImage: boolean;
-  onTabChange: (tab: 'assistant' | 'images') => void;
+  onTabChange: (tab: StudioInspectorTab) => void;
   onTitleChange: (next: string) => void;
   onOutlineChange: (next: string[]) => void;
   onPersonalViewpointChange: (next: string) => void;
@@ -54,7 +61,10 @@ export function StudioInspectorPane({
   draftOutline,
   personalViewpoint,
   isRegenerating,
+  actionsDisabled,
   activeTab,
+  annotationPanel,
+  openAnnotationCount,
   imageConfig,
   articleImages,
   isGeneratingImage,
@@ -108,23 +118,31 @@ export function StudioInspectorPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#faf8f5]">
-      {/* Right Rail Header with Assistant / AI Image Tabs */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-3.5 py-2.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <PillChip
             active={activeTab === 'assistant'}
             onClick={() => onTabChange('assistant')}
             icon={<Sparkles className="h-3 w-3" />}
-            className="px-2.5 py-1 text-[12px]"
+            className="px-2 py-1 text-[12px]"
           >
             助手与结构
+          </PillChip>
+          <PillChip
+            active={activeTab === 'annotations'}
+            onClick={() => onTabChange('annotations')}
+            icon={<MessageSquareText className="h-3 w-3" />}
+            count={openAnnotationCount}
+            className="px-2 py-1 text-[12px]"
+          >
+            标注修改
           </PillChip>
           <PillChip
             active={activeTab === 'images'}
             onClick={() => onTabChange('images')}
             icon={<ImagePlus className="h-3 w-3" />}
             count={articleImages.length}
-            className="px-2.5 py-1 text-[12px]"
+            className="px-2 py-1 text-[12px]"
           >
             AI 配图
           </PillChip>
@@ -150,6 +168,8 @@ export function StudioInspectorPane({
             onGenerateImage={onGenerateImage}
             onInsertMarkdown={onInsertImageMarkdown}
           />
+        ) : activeTab === 'annotations' ? (
+          <StudioAnnotationsPanel {...annotationPanel} />
         ) : !article ? (
           <div className="space-y-4">
             <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5 text-[12px] font-normal leading-[1.6] text-[#72706b]">
@@ -236,7 +256,7 @@ export function StudioInspectorPane({
                   value={microInstruction}
                   onChange={(e) => setMicroInstruction(e.target.value)}
                   rows={3}
-                  disabled={isRegenerating}
+                  readOnly={actionsDisabled}
                   placeholder="输入微调指令，如：开头更犀利一点，补充两条可落地检查清单..."
                   aria-label="AI 改写指令"
                   className="w-full resize-none rounded-[10px] border border-[#d1d1cd] bg-[#faf8f5]/70 px-3 py-2 text-[13px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
@@ -245,7 +265,7 @@ export function StudioInspectorPane({
                   variant="primary"
                   size="sm"
                   loading={isRegenerating}
-                  disabled={!microInstruction.trim()}
+                  disabled={actionsDisabled || !microInstruction.trim()}
                   onClick={handleConfirmInstruction}
                   className="w-full"
                 >
@@ -258,6 +278,7 @@ export function StudioInspectorPane({
                 <input
                   type="text"
                   value={personalViewpoint}
+                  readOnly={actionsDisabled}
                   onChange={(e) => onPersonalViewpointChange(e.target.value)}
                   placeholder="补充一句你的独立判断..."
                   className="w-full rounded-[10px] border border-[#d1d1cd] bg-[#faf8f5]/70 px-3 py-1.5 text-[12px] font-normal text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
@@ -270,7 +291,7 @@ export function StudioInspectorPane({
                   <select
                     value={resolvedAltTemplateId}
                     onChange={(e) => setAltTemplateId(e.target.value)}
-                    disabled={isRegenerating}
+                    disabled={actionsDisabled}
                     aria-label="选择重写模板"
                     className="w-full rounded-[10px] border border-[#d1d1cd] bg-[#faf8f5]/70 px-2.5 py-1.5 text-[12px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
                   >
@@ -285,6 +306,7 @@ export function StudioInspectorPane({
                     variant="outline"
                     size="sm"
                     loading={isRegenerating}
+                    disabled={actionsDisabled}
                     icon={<RefreshCw className="h-3.5 w-3.5" />}
                     onClick={handleConfirmSwitchTemplate}
                     className="w-full"
@@ -312,6 +334,7 @@ export function StudioInspectorPane({
                       <button
                         key={`${idx}-${option}`}
                         type="button"
+                        disabled={actionsDisabled}
                         onClick={() => onTitleChange(option)}
                         className={`flex w-full items-start gap-2 rounded-[12px] border px-3 py-2 text-left text-[13px] font-normal leading-[1.45] transition-colors ${
                           isActive
@@ -359,6 +382,7 @@ export function StudioInspectorPane({
                     <input
                       type="text"
                       value={item}
+                      readOnly={actionsDisabled}
                       onChange={(e) =>
                         handleOutlineItemChange(idx, e.target.value)
                       }
@@ -367,6 +391,7 @@ export function StudioInspectorPane({
                     />
                     <button
                       type="button"
+                      disabled={actionsDisabled}
                       onClick={() => handleRemoveOutlineItem(idx)}
                       aria-label="删除该大纲条目"
                       className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#f7f0eb] hover:text-[#9a3412]"
@@ -378,6 +403,7 @@ export function StudioInspectorPane({
 
                 <button
                   type="button"
+                  disabled={actionsDisabled}
                   onClick={handleAddOutlineItem}
                   className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] font-normal text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
                 >

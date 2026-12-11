@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   ImagePlus,
   Loader2,
   Maximize2,
+  MessageSquareText,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -27,6 +28,7 @@ import {
   ARTICLE_STATUS_LABELS,
   TEMPLATE_CATEGORY_LABELS,
   type Article,
+  type ArticleAnnotation,
   type ArticleStatus,
   type Material,
   type StudioGeneratedImage,
@@ -35,7 +37,12 @@ import {
   type TopicBriefing,
 } from '@/shared/types';
 import {
+  applyAllStudioArticleAnnotations,
+  applyStudioArticleAnnotation,
+  createStudioArticleAnnotation,
+  deleteStudioArticleAnnotation,
   exportStudioArticleWechat,
+  fetchStudioArticleAnnotations,
   fetchStudioArticleImages,
   fetchStudioContext,
   fetchStudioImageConfig,
@@ -43,13 +50,18 @@ import {
   generateStudioDraft,
   generateStudioImage,
   regenerateStudioArticle,
+  resolveStudioAnnotationRange,
   saveStudioArticle,
+  selectStudioArticleVariant,
+  type CreateAnnotationPayload,
   type GenerateImagePayload,
+  type SaveArticlePayload,
 } from './api';
-import { DraftEditorPane } from './components/DraftEditorPane';
+import { DraftEditorPane, type FocusSelectionRequest } from './components/DraftEditorPane';
 import { SourceTracePane } from './components/SourceTracePane';
+import { FocusAnnotationsDrawer, type StudioAnnotationsPanelProps } from './components/StudioAnnotationsPanel';
 import { StudioImagePanel } from './components/StudioImagePanel';
-import { StudioInspectorPane } from './components/StudioInspectorPane';
+import { StudioInspectorPane, type StudioInspectorTab } from './components/StudioInspectorPane';
 import {
   copyWechatRichText,
   downloadMarkdownFile,
@@ -66,6 +78,8 @@ const STATUS_OPTIONS: ArticleStatus[] = [
   'ready',
   'published',
 ];
+
+const EMPTY_ANNOTATIONS: ArticleAnnotation[] = [];
 
 function parsePositiveInt(raw: string | null): number | null {
   if (!raw) return null;
@@ -102,7 +116,8 @@ export function StudioPage() {
   const [draftOutline, setDraftOutline] = useState<string[]>([]);
   const [draftMarkdown, setDraftMarkdown] = useState<string>('');
   const [draftStatus, setDraftStatus] = useState<ArticleStatus>('draft');
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
+  const [focusSelectionRequest, setFocusSelectionRequest] = useState<FocusSelectionRequest | null>(null);
 
   // Citation trace synchronization
   const [activeRefIndex, setActiveRefIndex] = useState<number | null>(null);
@@ -112,7 +127,7 @@ export function StudioPage() {
   const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
   const [leftTab, setLeftTab] = useState<'sources' | 'setup'>('sources');
-  const [rightTab, setRightTab] = useState<'assistant' | 'images'>('assistant');
+  const [rightTab, setRightTab] = useState<StudioInspectorTab>('assistant');
   const [mobilePane, setMobilePane] = useState<'left' | 'center' | 'right'>(
     'center',
   );
@@ -120,6 +135,7 @@ export function StudioPage() {
     useState<boolean>(false);
   const [focusImageDrawerOpen, setFocusImageDrawerOpen] =
     useState<boolean>(false);
+  const [focusAnnotationsDrawerOpen, setFocusAnnotationsDrawerOpen] = useState(false);
 
   // AI Image generation state (placeholder or connected real API)
   const [imageConfig, setImageConfig] = useState<StudioImageConfig | null>(null);
@@ -131,9 +147,45 @@ export function StudioPage() {
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isSwitchingVariant, setIsSwitchingVariant] = useState(false);
+  const [isCreatingAnnotation, setIsCreatingAnnotation] = useState(false);
+  const [applyingAnnotationId, setApplyingAnnotationId] = useState<string | null>(null);
+  const [isApplyingAllAnnotations, setIsApplyingAllAnnotations] = useState(false);
+  const [annotationAction, setAnnotationAction] = useState<{ kind: 'delete' | 'undo'; id: string } | null>(null);
   const [isExportingWechat, setIsExportingWechat] = useState<boolean>(false);
   const [justCopiedWechat, setJustCopiedWechat] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const contextVersion = useRef(0);
+  const articleMutation = useRef<number | null>(null);
+  const restoredAnnotations = useRef(new Set<string>());
+
+  const startArticleMutation = useCallback(() => {
+    if (articleMutation.current !== null) return false;
+    articleMutation.current = contextVersion.current;
+    return true;
+  }, []);
+  const isCurrentMutation = useCallback(() => articleMutation.current === contextVersion.current, []);
+
+  const actionsDisabled = loading || isGenerating || isRegenerating || isSaving ||
+    isExportingWechat || isSwitchingVariant || isCreatingAnnotation || applyingAnnotationId !== null ||
+    isApplyingAllAnnotations || annotationAction !== null;
+  const selectedVariantId = article?.selected_variant_id ?? null;
+  const draftVariants = useMemo(() => (article?.draft_variants ?? []).map((variant) =>
+    variant.id === selectedVariantId
+      ? { ...variant, title: draftTitle, outline: draftOutline, content_markdown: draftMarkdown }
+      : variant,
+  ), [article?.draft_variants, selectedVariantId, draftTitle, draftOutline, draftMarkdown]);
+  const annotations = article?.annotations ?? EMPTY_ANNOTATIONS;
+  const activeVariantAnnotations = useMemo(() => annotations.filter((annotation) =>
+    selectedVariantId === null || annotation.variant_id === selectedVariantId,
+  ), [annotations, selectedVariantId]);
+  const openAnnotationCount = activeVariantAnnotations.filter((annotation) => annotation.status === 'open').length;
+  const hasUnsavedChanges = Boolean(article && (
+    draftTitle !== article.title || draftMarkdown !== article.content_markdown ||
+    draftStatus !== article.status || personalViewpoint !== (article.personal_viewpoint || '') ||
+    draftOutline.length !== article.outline.length ||
+    draftOutline.some((item, index) => item !== article.outline[index])
+  ));
 
   const applyArticleToEditor = useCallback((nextArticle: Article | null) => {
     setArticle(nextArticle);
@@ -143,28 +195,43 @@ export function StudioPage() {
       setDraftMarkdown(nextArticle.content_markdown);
       setDraftStatus(nextArticle.status);
       setPersonalViewpoint(nextArticle.personal_viewpoint || '');
-      setHasUnsavedChanges(false);
     } else {
       setDraftTitle('');
       setDraftOutline([]);
       setDraftMarkdown('');
       setDraftStatus('draft');
-      setHasUnsavedChanges(false);
+      setPersonalViewpoint('');
     }
     setActiveRefIndex(null);
+    setActiveAnnotationId(null);
+    setFocusSelectionRequest(null);
+    setEditorCursorPos(null);
   }, []);
 
   const loadContext = useCallback(
-    async (opts: { topicId?: number | null; articleId?: number | null }) => {
+    async (opts: { topicId?: number | null; articleId?: number | null }, signal: AbortSignal) => {
+      contextVersion.current += 1;
       setLoading(true);
+      setFeedback(null);
       try {
         const [ctxRes, topicsRes, imgCfgRes] = await Promise.all([
           fetchStudioContext(opts),
           fetchTopicsForStudio(),
           fetchStudioImageConfig(),
         ]);
+        if (signal.aborted) return;
 
         const ctx = ctxRes.data;
+        const currentArticle = ctx.article;
+        const [imagesResult, annotationsResult] = currentArticle && !ctxRes.fromMock
+          ? await Promise.all([
+              fetchStudioArticleImages(currentArticle.id).catch(() => null),
+              currentArticle.annotations === undefined
+                ? fetchStudioArticleAnnotations(currentArticle.id).catch(() => null)
+                : null,
+            ])
+          : [null, null];
+        if (signal.aborted) return;
         const strictlyActive = ctx.active_templates.filter(
           (tpl) => tpl.status === 'active',
         );
@@ -191,38 +258,34 @@ export function StudioPage() {
           null;
 
         setSelectedTemplateId(defaultTplId);
-        applyArticleToEditor(ctx.article);
+        applyArticleToEditor(currentArticle && annotationsResult
+          ? { ...currentArticle, annotations: annotationsResult.data }
+          : currentArticle);
         setLeftTab(ctx.article ? 'sources' : 'setup');
-
-        if (ctx.article?.id && !ctxRes.fromMock) {
-          try {
-            const imgsRes = await fetchStudioArticleImages(ctx.article.id);
-            setArticleImages(imgsRes.data);
-          } catch {
-            setArticleImages([]);
-          }
-        } else {
-          setArticleImages([]);
-        }
+        setArticleImages(imagesResult?.data ?? []);
       } catch (err) {
+        if (signal.aborted) return;
         const msg =
           err instanceof Error ? err.message : '加载写作工作台上下文失败';
         setFeedback({ variant: 'error', message: msg });
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     },
     [applyArticleToEditor],
   );
 
   useEffect(() => {
-    void loadContext({ topicId: queryTopicId, articleId: queryArticleId });
+    const controller = new AbortController();
+    void loadContext({ topicId: queryTopicId, articleId: queryArticleId }, controller.signal);
+    return () => controller.abort();
   }, [queryTopicId, queryArticleId, loadContext]);
 
   useEffect(() => {
     if (!focusMode) {
       setFocusSourceDrawerOpen(false);
       setFocusImageDrawerOpen(false);
+      setFocusAnnotationsDrawerOpen(false);
     }
   }, [focusMode]);
 
@@ -268,7 +331,7 @@ export function StudioPage() {
 
   const handleTopicSwitch = (nextTopicIdRaw: string) => {
     const nextTopicId = Number(nextTopicIdRaw);
-    if (!nextTopicId) return;
+    if (!nextTopicId || actionsDisabled) return;
     const nextParams = new URLSearchParams();
     nextParams.set('topicId', String(nextTopicId));
     if (focusMode) {
@@ -295,6 +358,8 @@ export function StudioPage() {
     setActiveRefIndex(refIndex);
     setHighlightToken((n) => n + 1);
     if (focusMode) {
+      setFocusImageDrawerOpen(false);
+      setFocusAnnotationsDrawerOpen(false);
       setFocusSourceDrawerOpen(true);
     } else {
       setLeftPaneOpen(true);
@@ -304,6 +369,7 @@ export function StudioPage() {
   };
 
   const handleGenerateDraft = async () => {
+    if (actionsDisabled) return;
     if (!topic) {
       setFeedback({
         variant: 'warning',
@@ -326,40 +392,40 @@ export function StudioPage() {
       return;
     }
 
+    if (!startArticleMutation()) return;
     setIsGenerating(true);
     setFeedback(null);
     try {
-      const res = await generateStudioDraft(
-        {
-          topic_id: topic.id,
-          material_ids: selectedMaterialIds,
-          template_id: selectedTemplateId,
-          personal_viewpoint: personalViewpoint.trim(),
-        },
-        {
-          topic,
-          materials: selectedMaterials,
-          template: selectedTemplate,
-        },
-      );
+      const inputs = {
+        material_ids: selectedMaterialIds,
+        template_id: selectedTemplateId,
+        personal_viewpoint: personalViewpoint.trim(),
+      };
+      const fallbackDeps = { topic, materials: selectedMaterials, template: selectedTemplate };
+      const res = article
+        ? await regenerateStudioArticle(article.id, inputs, { ...fallbackDeps, existingArticle: article })
+        : await generateStudioDraft({ ...inputs, topic_id: topic.id }, fallbackDeps);
+      if (!isCurrentMutation()) return;
       setFromMock((prev) => prev || res.fromMock);
       applyArticleToEditor(res.data);
       setLeftTab('sources');
       setMobilePane('center');
       setFeedback({
         variant: 'success',
-        message: `初稿已生成（v${res.data.generation_count}），共关联 ${res.data.citations.length} 条可核验出处。`,
+        message: `已生成 ${res.data.draft_variants?.length || 1} 套初稿方案（v${res.data.generation_count}），当前方案关联 ${res.data.citations.length} 条可核验出处。`,
       });
     } catch (err) {
+      if (!isCurrentMutation()) return;
       const msg = err instanceof Error ? err.message : '生成初稿失败';
       setFeedback({ variant: 'error', message: msg });
     } finally {
+      articleMutation.current = null;
       setIsGenerating(false);
     }
   };
 
-  const handleRegenerateWithTemplate = async (nextTemplateId: number) => {
-    if (!article) return;
+  const handleRegenerateArticle = async (nextTemplateId: number | null, instruction?: string) => {
+    if (!article || actionsDisabled || !startArticleMutation()) return;
     const targetTemplate =
       activeTemplates.find((t) => t.id === nextTemplateId) ?? selectedTemplate;
 
@@ -369,8 +435,9 @@ export function StudioPage() {
       const res = await regenerateStudioArticle(
         article.id,
         {
-          template_id: nextTemplateId,
+          template_id: nextTemplateId ?? undefined,
           personal_viewpoint: personalViewpoint.trim(),
+          instruction,
           material_ids: selectedMaterialIds,
         },
         {
@@ -380,115 +447,83 @@ export function StudioPage() {
           template: targetTemplate,
         },
       );
+      if (!isCurrentMutation()) return;
       setFromMock((prev) => prev || res.fromMock);
-      setSelectedTemplateId(nextTemplateId);
+      if (nextTemplateId !== null) setSelectedTemplateId(nextTemplateId);
       applyArticleToEditor(res.data);
       setFeedback({
         variant: 'success',
-        message: `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`,
+        message: instruction
+          ? `已按补充指令重新起草，当前为 v${res.data.generation_count}。`
+          : `已切换模板「${targetTemplate?.name ?? ''}」重写初稿，当前为 v${res.data.generation_count}。`,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '换模板重写失败';
+      if (!isCurrentMutation()) return;
+      const msg = err instanceof Error ? err.message : '重写初稿失败';
       setFeedback({ variant: 'error', message: msg });
     } finally {
+      articleMutation.current = null;
       setIsRegenerating(false);
     }
   };
 
-  const handleRegenerateWithInstruction = async (instruction: string) => {
-    if (!article) return;
-
-    setIsRegenerating(true);
-    setFeedback(null);
-    try {
-      const res = await regenerateStudioArticle(
-        article.id,
-        {
-          template_id: selectedTemplateId ?? undefined,
-          personal_viewpoint: personalViewpoint.trim(),
-          instruction,
-          material_ids: selectedMaterialIds,
-        },
-        {
-          existingArticle: article,
-          topic,
-          materials: selectedMaterials,
-          template: selectedTemplate,
-        },
-      );
-      setFromMock((prev) => prev || res.fromMock);
-      applyArticleToEditor(res.data);
-      setFeedback({
-        variant: 'success',
-        message: `已按补充指令重新起草，当前为 v${res.data.generation_count}。`,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '按补充观点重写失败';
-      setFeedback({ variant: 'error', message: msg });
-    } finally {
-      setIsRegenerating(false);
-    }
-  };
+  const persistEditor = useCallback(async (currentArticle: Article) => {
+    const payload: SaveArticlePayload = {
+      title: draftTitle.trim() || currentArticle.title,
+      outline: draftOutline.filter((item) => item.trim().length > 0),
+      content_markdown: draftMarkdown,
+      status: draftStatus,
+      personal_viewpoint: personalViewpoint.trim(),
+    };
+    const res = await saveStudioArticle(currentArticle.id, payload, currentArticle);
+    if (!isCurrentMutation()) return null;
+    setFromMock((prev) => prev || res.fromMock);
+    setArticle(res.data);
+    setDraftTitle(res.data.title);
+    setDraftOutline(res.data.outline);
+    setDraftMarkdown(res.data.content_markdown);
+    setDraftStatus(res.data.status);
+    setPersonalViewpoint(res.data.personal_viewpoint || '');
+    return res.data;
+  }, [draftTitle, draftOutline, draftMarkdown, draftStatus, personalViewpoint, isCurrentMutation]);
 
   const handleSave = useCallback(async () => {
-    if (!article || isSaving) return false;
+    if (!article || actionsDisabled || !startArticleMutation()) return false;
     setIsSaving(true);
     setFeedback(null);
     try {
-      const res = await saveStudioArticle(
-        article.id,
-        {
-          title: draftTitle.trim() || article.title,
-          outline: draftOutline.filter((item) => item.trim().length > 0),
-          content_markdown: draftMarkdown,
-          status: draftStatus,
-          personal_viewpoint: personalViewpoint.trim(),
-        },
-        article,
-      );
-      setFromMock((prev) => prev || res.fromMock);
-      setArticle(res.data);
-      setHasUnsavedChanges(false);
+      if (!await persistEditor(article)) return false;
       setFeedback({
         variant: 'success',
         message: '稿件修改与状态已保存。',
       });
       return true;
     } catch (err) {
+      if (!isCurrentMutation()) return false;
       const msg = err instanceof Error ? err.message : '保存修改失败';
       setFeedback({ variant: 'error', message: msg });
       return false;
     } finally {
+      articleMutation.current = null;
       setIsSaving(false);
     }
-  }, [
-    article,
-    isSaving,
-    draftTitle,
-    draftOutline,
-    draftMarkdown,
-    draftStatus,
-    personalViewpoint,
-  ]);
+  }, [article, actionsDisabled, startArticleMutation, isCurrentMutation, persistEditor]);
 
   // Global Ctrl+S / Cmd+S shortcut
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (article && !isSaving) {
-          void handleSave();
-        }
+        void handleSave();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [article, isSaving, handleSave]);
+  }, [handleSave]);
 
   const handleOpenDedicatedPage = async () => {
-    if (article && hasUnsavedChanges && !isSaving) {
-      await handleSave();
-    }
+    if (actionsDisabled) return;
+    if (article && hasUnsavedChanges && !await handleSave()) return;
     const nextParams = new URLSearchParams();
     if (article) {
       nextParams.set('articleId', String(article.id));
@@ -501,36 +536,24 @@ export function StudioPage() {
   };
 
   const handleCopyWechat = async () => {
-    if (!article) return;
+    if (!article || actionsDisabled || !startArticleMutation()) return;
     setIsExportingWechat(true);
     try {
-      if (hasUnsavedChanges) {
-        const saved = await saveStudioArticle(
-          article.id,
-          {
-            title: draftTitle.trim() || article.title,
-            outline: draftOutline.filter((item) => item.trim().length > 0),
-            content_markdown: draftMarkdown,
-            status: draftStatus,
-            personal_viewpoint: personalViewpoint.trim(),
-          },
-          article,
-        );
-        setFromMock((prev) => prev || saved.fromMock);
-        setArticle(saved.data);
-        setHasUnsavedChanges(false);
-      }
+      const saved = hasUnsavedChanges ? await persistEditor(article) : article;
+      if (!saved) return;
 
       const exportRes = await exportStudioArticleWechat(article.id, {
-        title: draftTitle.trim() || article.title,
-        content_markdown: draftMarkdown,
-        citations: article.citations,
+        title: saved.title,
+        content_markdown: saved.content_markdown,
+        citations: saved.citations,
       });
+      if (!isCurrentMutation()) return;
 
       const mode = await copyWechatRichText(
         exportRes.data.html,
         exportRes.data.plain_text,
       );
+      if (!isCurrentMutation()) return;
       setJustCopiedWechat(true);
       window.setTimeout(() => setJustCopiedWechat(false), 2600);
       setFeedback({
@@ -541,10 +564,238 @@ export function StudioPage() {
             : '当前浏览器不支持富文本剪贴板，已自动降级复制纯文本内容。',
       });
     } catch (err) {
+      if (!isCurrentMutation()) return;
       const msg = err instanceof Error ? err.message : '复制到公众号失败';
       setFeedback({ variant: 'error', message: msg });
     } finally {
+      articleMutation.current = null;
       setIsExportingWechat(false);
+    }
+  };
+
+  const handleSelectVariant = async (variantId: string) => {
+    if (!article || actionsDisabled) return false;
+    if (variantId === selectedVariantId) return true;
+    if (!startArticleMutation()) return false;
+    setIsSwitchingVariant(true);
+    setFeedback(null);
+    try {
+      const res = await selectStudioArticleVariant(article.id, {
+        variant_id: variantId,
+        current_title: draftTitle,
+        current_title_options: article.title_options,
+        current_outline: draftOutline,
+        current_content_markdown: draftMarkdown,
+      }, article);
+      if (!isCurrentMutation()) return false;
+      setFromMock((prev) => prev || res.fromMock);
+      setArticle({ ...res.data, annotations: res.data.annotations ?? annotations });
+      setDraftTitle(res.data.title);
+      setDraftOutline(res.data.outline);
+      setDraftMarkdown(res.data.content_markdown);
+      setActiveRefIndex(null);
+      setActiveAnnotationId(null);
+      setFocusSelectionRequest(null);
+      setEditorCursorPos(null);
+      return true;
+    } catch (err) {
+      if (isCurrentMutation()) {
+        const message = err instanceof Error ? err.message : '切换初稿方案失败';
+        setFeedback({ variant: 'error', message });
+      }
+      return false;
+    } finally {
+      articleMutation.current = null;
+      setIsSwitchingVariant(false);
+    }
+  };
+
+  const handleOpenAnnotationsPanel = () => {
+    if (focusMode) {
+      setFocusSourceDrawerOpen(false);
+      setFocusImageDrawerOpen(false);
+      setFocusAnnotationsDrawerOpen(true);
+    } else {
+      setRightPaneOpen(true);
+      setRightTab('annotations');
+      setMobilePane('right');
+    }
+  };
+
+  const handlePreviewAnnotationClick = (annotation: ArticleAnnotation) => {
+    setActiveAnnotationId(annotation.id);
+    handleOpenAnnotationsPanel();
+  };
+
+  const handleJumpToAnnotation = (annotation: ArticleAnnotation) => {
+    const range = resolveStudioAnnotationRange(draftMarkdown, annotation);
+    setFocusAnnotationsDrawerOpen(false);
+    if (!range) {
+      setFeedback({ variant: 'warning', message: '当前正文中找不到该标注片段，可能已被编辑。' });
+      return;
+    }
+    setActiveAnnotationId(annotation.id);
+    setMobilePane('center');
+    setFocusSelectionRequest(range);
+  };
+
+  const updateAnnotationRevision = (
+    data: { article: Article; annotations: ArticleAnnotation[] },
+    fromFallback: boolean,
+    hasRevision: boolean,
+  ) => {
+    setFromMock((prev) => prev || fromFallback);
+    setArticle({ ...data.article, annotations: data.annotations });
+    if (hasRevision) {
+      setDraftMarkdown(data.article.content_markdown);
+      setFocusSelectionRequest(null);
+      setEditorCursorPos(null);
+    }
+  };
+
+  const handleCreateAnnotation = async (payload: CreateAnnotationPayload, rewrite: boolean) => {
+    if (!article || actionsDisabled || !startArticleMutation()) return false;
+    setIsCreatingAnnotation(true);
+    setFeedback(null);
+    let created = false;
+    try {
+      const res = await createStudioArticleAnnotation(article.id, { ...payload, variant_id: selectedVariantId });
+      if (!isCurrentMutation()) return false;
+      created = true;
+      const nextAnnotations = [...annotations, res.data];
+      const annotatedArticle = { ...article, annotations: nextAnnotations };
+      setFromMock((prev) => prev || res.fromMock);
+      setArticle(annotatedArticle);
+      setActiveAnnotationId(res.data.id);
+      setRightTab('annotations');
+      if (!rewrite) {
+        setFeedback({ variant: 'success', message: '标注已添加，可在「标注修改」中查看。' });
+        return true;
+      }
+
+      setApplyingAnnotationId(res.data.id);
+      setIsCreatingAnnotation(false);
+      const applied = await applyStudioArticleAnnotation(
+        article.id, res.data.id, { content_markdown: draftMarkdown }, annotatedArticle, nextAnnotations,
+      );
+      if (!isCurrentMutation()) return false;
+      updateAnnotationRevision(applied.data, applied.fromMock, true);
+      setFeedback({ variant: 'success', message: '已改写选中片段。' });
+      return true;
+    } catch (err) {
+      if (isCurrentMutation()) {
+        const message = err instanceof Error ? err.message : (created ? '改写失败' : '添加标注失败');
+        setFeedback({ variant: 'error', message: created ? `标注已保存，可在「标注修改」中重试。 ${message}` : message });
+      }
+      return created;
+    } finally {
+      articleMutation.current = null;
+      setIsCreatingAnnotation(false);
+      setApplyingAnnotationId(null);
+    }
+  };
+
+  const handleApplyAnnotation = async (annotation: ArticleAnnotation, comment: string) => {
+    if (!article || actionsDisabled || !startArticleMutation()) return;
+    setApplyingAnnotationId(annotation.id);
+    setFeedback(null);
+    try {
+      const res = await applyStudioArticleAnnotation(
+        article.id, annotation.id, { content_markdown: draftMarkdown, comment }, article, annotations,
+      );
+      if (!isCurrentMutation()) return;
+      updateAnnotationRevision(res.data, res.fromMock, true);
+      setActiveAnnotationId(annotation.id);
+      setFeedback({ variant: 'success', message: '已按建议改写此段。' });
+    } catch (err) {
+      if (isCurrentMutation()) {
+        const message = err instanceof Error ? err.message : '应用标注失败';
+        setFeedback({ variant: 'error', message });
+      }
+    } finally {
+      articleMutation.current = null;
+      setApplyingAnnotationId(null);
+    }
+  };
+
+  const handleApplyAllAnnotations = async () => {
+    if (!article || actionsDisabled || !openAnnotationCount || !startArticleMutation()) return;
+    setIsApplyingAllAnnotations(true);
+    setFeedback(null);
+    try {
+      const res = await applyAllStudioArticleAnnotations(
+        article.id, { content_markdown: draftMarkdown, variant_id: selectedVariantId }, article, annotations,
+      );
+      if (!isCurrentMutation()) return;
+      const { applied_count: appliedCount, skipped_ids: skippedIds } = res.data;
+      updateAnnotationRevision(res.data, res.fromMock, appliedCount > 0);
+      setFeedback({
+        variant: skippedIds.length ? 'warning' : 'success',
+        message: skippedIds.length
+          ? `已改写 ${appliedCount} 处，另有 ${skippedIds.length} 条标注未能应用。`
+          : `已批量改写 ${appliedCount} 处。`,
+      });
+    } catch (err) {
+      if (isCurrentMutation()) {
+        const message = err instanceof Error ? err.message : '批量应用标注失败';
+        setFeedback({ variant: 'error', message });
+      }
+    } finally {
+      articleMutation.current = null;
+      setIsApplyingAllAnnotations(false);
+    }
+  };
+
+  const handleRemoveAnnotation = async (annotation: ArticleAnnotation, kind: 'delete' | 'undo') => {
+    if (!article || actionsDisabled || !startArticleMutation()) return;
+    setAnnotationAction({ kind, id: annotation.id });
+    setFeedback(null);
+    let currentArticle = article;
+    const undoKey = `${article.id}:${annotation.id}`;
+    try {
+      if (kind === 'undo' && !restoredAnnotations.current.has(undoKey)) {
+        const range = resolveStudioAnnotationRange(draftMarkdown, annotation);
+        if (!range) throw new Error('当前正文中找不到改写后的片段，可能已被编辑。');
+        const restoredMarkdown = draftMarkdown.slice(0, range.start) + annotation.selected_text + draftMarkdown.slice(range.end);
+        // Persist the restored text before removing the applied record, so a failed save keeps undo available.
+        const saved = await saveStudioArticle(article.id, {
+          title: article.title,
+          outline: article.outline,
+          content_markdown: restoredMarkdown,
+          status: article.status,
+          personal_viewpoint: article.personal_viewpoint,
+        }, article);
+        restoredAnnotations.current.add(undoKey);
+        if (!isCurrentMutation()) return;
+        currentArticle = saved.data;
+        setFromMock((prev) => prev || saved.fromMock);
+        setArticle(currentArticle);
+        setDraftMarkdown(currentArticle.content_markdown);
+        setFocusSelectionRequest(null);
+        setEditorCursorPos(null);
+      }
+
+      const res = await deleteStudioArticleAnnotation(article.id, annotation.id, currentArticle.annotations ?? annotations);
+      if (!res.data.deleted && res.data.annotations.some((item) => item.id === annotation.id)) {
+        throw new Error('未能删除该标注，请重试。');
+      }
+      restoredAnnotations.current.delete(undoKey);
+      if (!isCurrentMutation()) return;
+      setFromMock((prev) => prev || res.fromMock);
+      setArticle({ ...currentArticle, annotations: res.data.annotations });
+      setActiveAnnotationId((current) => current === annotation.id ? null : current);
+      setFeedback({ variant: 'success', message: kind === 'undo' ? '已恢复改写前的文字。' : '已删除标注。' });
+    } catch (err) {
+      if (isCurrentMutation()) {
+        const message = err instanceof Error ? err.message : '处理标注失败';
+        setFeedback({
+          variant: 'error',
+          message: kind === 'undo' && restoredAnnotations.current.has(undoKey) ? `文字已恢复，可重试清除标注。 ${message}` : message,
+        });
+      }
+    } finally {
+      articleMutation.current = null;
+      setAnnotationAction(null);
     }
   };
 
@@ -563,6 +814,8 @@ export function StudioPage() {
 
   const handleOpenImagesPanel = () => {
     if (focusMode) {
+      setFocusSourceDrawerOpen(false);
+      setFocusAnnotationsDrawerOpen(false);
       setFocusImageDrawerOpen(true);
     } else {
       setRightPaneOpen(true);
@@ -596,6 +849,7 @@ export function StudioPage() {
     markdownSnippet: string,
     placement: 'top' | 'cursor' | 'end',
   ) => {
+    if (actionsDisabled || articleMutation.current !== null) return;
     if (!article) {
       setFeedback({
         variant: 'warning',
@@ -626,13 +880,26 @@ export function StudioPage() {
       return `${trimmedPrev ? `${trimmedPrev}\n\n` : ''}${markdownSnippet}`;
     });
 
-    setHasUnsavedChanges(true);
     setMobilePane('center');
     setFocusImageDrawerOpen(false);
     setFeedback({
       variant: 'success',
       message: '已将配图插入正文（按 Ctrl+S 或点右上「保存」即可写入稿件）。',
     });
+  };
+
+  const annotationPanel: StudioAnnotationsPanelProps = {
+    annotations: activeVariantAnnotations,
+    activeAnnotationId,
+    applyingAnnotationId,
+    annotationAction,
+    applyingAll: isApplyingAllAnnotations,
+    actionsDisabled,
+    onJumpToAnnotation: handleJumpToAnnotation,
+    onApplyAnnotation: handleApplyAnnotation,
+    onApplyAll: handleApplyAllAnnotations,
+    onDeleteAnnotation: (annotation) => void handleRemoveAnnotation(annotation, 'delete'),
+    onUndoAnnotation: (annotation) => void handleRemoveAnnotation(annotation, 'undo'),
   };
 
   return (
@@ -676,10 +943,8 @@ export function StudioPage() {
 
                 <select
                   value={draftStatus}
-                  onChange={(e) => {
-                    setDraftStatus(e.target.value as ArticleStatus);
-                    setHasUnsavedChanges(true);
-                  }}
+                  disabled={actionsDisabled}
+                  onChange={(e) => setDraftStatus(e.target.value as ArticleStatus)}
                   aria-label="稿件状态"
                   className="rounded-full border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-0.5 text-[11px] font-medium text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
                 >
@@ -751,9 +1016,24 @@ export function StudioPage() {
               variant="outline"
               size="xs"
               icon={<FileSearch className="h-3.5 w-3.5" />}
-              onClick={() => setFocusSourceDrawerOpen(true)}
+              onClick={() => {
+                setFocusImageDrawerOpen(false);
+                setFocusAnnotationsDrawerOpen(false);
+                setFocusSourceDrawerOpen(true);
+              }}
             >
               查看素材溯源
+            </Button>
+          )}
+
+          {article && (
+            <Button
+              variant="outline"
+              size="xs"
+              icon={<MessageSquareText className="h-3.5 w-3.5" />}
+              onClick={handleOpenAnnotationsPanel}
+            >
+              标注修改 ({openAnnotationCount})
             </Button>
           )}
 
@@ -785,6 +1065,7 @@ export function StudioPage() {
             variant="ghost"
             size="xs"
             icon={<ExternalLink className="h-3.5 w-3.5" />}
+            disabled={actionsDisabled}
             onClick={() => void handleOpenDedicatedPage()}
             title="在新浏览器标签页中打开全屏长文编辑页"
           >
@@ -807,6 +1088,7 @@ export function StudioPage() {
                 variant="outline"
                 size="xs"
                 loading={isSaving}
+                disabled={actionsDisabled}
                 icon={<Save className="h-3.5 w-3.5" />}
                 onClick={() => void handleSave()}
                 title="保存修改（快捷键 Ctrl+S / Cmd+S）"
@@ -817,6 +1099,7 @@ export function StudioPage() {
                 variant="primary"
                 size="xs"
                 loading={isExportingWechat}
+                disabled={actionsDisabled}
                 icon={
                   justCopiedWechat ? (
                     <Check className="h-3.5 w-3.5" />
@@ -1008,10 +1291,8 @@ export function StudioPage() {
                       id="studio-viewpoint-input"
                       rows={3}
                       value={personalViewpoint}
-                      onChange={(e) => {
-                        setPersonalViewpoint(e.target.value);
-                        if (article) setHasUnsavedChanges(true);
-                      }}
+                      readOnly={actionsDisabled}
+                      onChange={(e) => setPersonalViewpoint(e.target.value)}
                       placeholder="例如：真正拖慢更新速度的不是文笔，而是缺少模板与素材拆开管理..."
                       className="w-full resize-none rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-2 text-[13px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#92918b] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
                     />
@@ -1028,11 +1309,12 @@ export function StudioPage() {
                       variant="primary"
                       size="md"
                       loading={isGenerating}
+                      disabled={actionsDisabled}
                       icon={<Sparkles className="h-4 w-4" />}
                       onClick={() => void handleGenerateDraft()}
                       className="w-full"
                     >
-                      {article ? '按当前选择重生成初稿' : '一键生成初稿'}
+                      {article ? '按当前选择重生成 3 套方案' : '生成 3 套初稿方案'}
                     </Button>
                     <p className="text-center text-[11px] font-normal text-[#92918b]">
                       模板负责结构 · 素材负责事实
@@ -1062,14 +1344,21 @@ export function StudioPage() {
               activeRefIndex={activeRefIndex}
               focusMode={focusMode}
               isGenerating={isGenerating}
-              onTitleChange={(next) => {
-                setDraftTitle(next);
-                setHasUnsavedChanges(true);
-              }}
-              onMarkdownChange={(next) => {
-                setDraftMarkdown(next);
-                setHasUnsavedChanges(true);
-              }}
+              variants={draftVariants}
+              selectedVariantId={selectedVariantId}
+              switchingVariant={isSwitchingVariant}
+              annotations={activeVariantAnnotations}
+              activeAnnotationId={activeAnnotationId}
+              focusSelectionRequest={focusSelectionRequest}
+              isCreatingAnnotation={isCreatingAnnotation}
+              isApplyingAnnotationId={applyingAnnotationId}
+              actionsDisabled={actionsDisabled}
+              onSelectVariant={handleSelectVariant}
+              onCreateAnnotation={(selection) => handleCreateAnnotation(selection, false)}
+              onQuickRewriteSelection={(selection) => handleCreateAnnotation(selection, true)}
+              onAnnotationClick={handlePreviewAnnotationClick}
+              onTitleChange={setDraftTitle}
+              onMarkdownChange={setDraftMarkdown}
               onCursorChange={setEditorCursorPos}
               onCitationClick={handleCitationClick}
               onGenerateFirstDraft={() => void handleGenerateDraft()}
@@ -1094,28 +1383,22 @@ export function StudioPage() {
                 draftOutline={draftOutline}
                 personalViewpoint={personalViewpoint}
                 isRegenerating={isRegenerating}
+                actionsDisabled={actionsDisabled}
                 activeTab={rightTab}
+                annotationPanel={annotationPanel}
+                openAnnotationCount={openAnnotationCount}
                 imageConfig={imageConfig}
                 articleImages={articleImages}
                 isGeneratingImage={isGeneratingImage}
                 onTabChange={setRightTab}
-                onTitleChange={(next) => {
-                  setDraftTitle(next);
-                  setHasUnsavedChanges(true);
-                }}
-                onOutlineChange={(next) => {
-                  setDraftOutline(next);
-                  setHasUnsavedChanges(true);
-                }}
-                onPersonalViewpointChange={(next) => {
-                  setPersonalViewpoint(next);
-                  setHasUnsavedChanges(true);
-                }}
+                onTitleChange={setDraftTitle}
+                onOutlineChange={setDraftOutline}
+                onPersonalViewpointChange={setPersonalViewpoint}
                 onRegenerateWithTemplate={(tplId) =>
-                  void handleRegenerateWithTemplate(tplId)
+                  void handleRegenerateArticle(tplId)
                 }
                 onRegenerateWithInstruction={(inst) =>
-                  void handleRegenerateWithInstruction(inst)
+                  void handleRegenerateArticle(selectedTemplateId, inst)
                 }
                 onGenerateImage={handleGenerateImage}
                 onInsertImageMarkdown={handleInsertImageMarkdown}
@@ -1125,6 +1408,14 @@ export function StudioPage() {
           )}
         </div>
       )}
+
+      <FocusAnnotationsDrawer
+        open={focusMode && focusAnnotationsDrawerOpen}
+        onClose={() => setFocusAnnotationsDrawerOpen(false)}
+        feedback={feedback}
+        onDismissFeedback={() => setFeedback(null)}
+        panelProps={annotationPanel}
+      />
 
       {/* Focus Mode Slide-Over AI Image Drawer */}
       {focusMode && focusImageDrawerOpen && (
