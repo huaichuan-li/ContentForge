@@ -10,6 +10,9 @@ import type {
   ArticleAnnotation,
   ArticleStatus,
   CitationItem,
+  DraftEditorialPlan,
+  DraftQualityDimension,
+  DraftQualityReport,
   DraftVariant,
   Material,
   StudioContext,
@@ -18,6 +21,8 @@ import type {
   Template,
   TopicBriefing,
   WeChatExportResult,
+  WritingLengthPreset,
+  WritingStylePreset,
 } from '@/shared/types';
 import { convertMarkdownToWechatHtml } from './wechatExport';
 
@@ -81,6 +86,8 @@ export interface GenerateDraftPayload {
   material_ids: number[];
   template_id: number;
   personal_viewpoint: string;
+  length_preset?: WritingLengthPreset;
+  style_preset?: WritingStylePreset;
 }
 
 export interface RegenerateArticlePayload {
@@ -88,6 +95,8 @@ export interface RegenerateArticlePayload {
   personal_viewpoint?: string;
   instruction?: string;
   material_ids?: number[];
+  length_preset?: WritingLengthPreset;
+  style_preset?: WritingStylePreset;
 }
 
 export interface SaveArticlePayload {
@@ -96,6 +105,331 @@ export interface SaveArticlePayload {
   content_markdown: string;
   status: ArticleStatus;
   personal_viewpoint: string;
+}
+
+const FALLBACK_CLICHE_PHRASES = [
+  '值得注意的是',
+  '总而言之',
+  '综上所述',
+  '毫无疑问',
+  '毋庸置疑',
+  '不仅如此',
+  '更重要的是',
+  '与此同时',
+  '显而易见',
+  '众所周知',
+  '是一把双刃剑',
+  '带来了前所未有的',
+  '赋能',
+  '生态闭环',
+  '全链路',
+  '颗粒度',
+];
+
+function clampScore(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function buildFallbackQualityReport(params: {
+  title: string;
+  titleOptions: string[];
+  outline: string[];
+  contentMarkdown: string;
+  citations: CitationItem[];
+  template?: Template | null;
+  personalViewpoint?: string;
+  lengthPreset?: WritingLengthPreset;
+}): DraftQualityReport {
+  const {
+    title,
+    titleOptions,
+    outline,
+    contentMarkdown,
+    citations,
+    template,
+    personalViewpoint = '',
+    lengthPreset = 'standard',
+  } = params;
+
+  const bodyOnly = contentMarkdown.split(/\n###\s*参考素材溯源/)[0] ?? contentMarkdown;
+  const charCount = Array.from(bodyOnly.replace(/\s+/g, '')).length;
+  const paragraphs = bodyOnly
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(
+      (block) =>
+        block.length > 0 &&
+        !/^#{1,6}\s/.test(block) &&
+        !/^!\[.*\]\(.*\)$/.test(block) &&
+        !/^-{3,}$/.test(block),
+    )
+    .map((block) => Array.from(block.replace(/\s+/g, '')).length);
+
+  const paragraphCount = paragraphs.length;
+  const avgParagraphChars =
+    paragraphCount > 0
+      ? Math.round(paragraphs.reduce((acc, n) => acc + n, 0) / paragraphCount)
+      : 0;
+  const maxParagraphChars = paragraphCount > 0 ? Math.max(...paragraphs) : 0;
+
+  const maxRef = citations.length;
+  const citedSet = new Set<number>();
+  const invalidSet = new Set<number>();
+  for (const match of bodyOnly.matchAll(/\[(\d+)\]/g)) {
+    const idx = Number(match[1]);
+    if (maxRef > 0 && idx >= 1 && idx <= maxRef) {
+      citedSet.add(idx);
+    } else if (maxRef > 0) {
+      invalidSet.add(idx);
+    }
+  }
+  const citedRefs = Array.from(citedSet).sort((a, b) => a - b);
+  const invalidRefs = Array.from(invalidSet).sort((a, b) => a - b);
+  const citationCoverage =
+    maxRef > 0 ? Math.round((citedRefs.length / maxRef) * 100) / 100 : 0;
+
+  const forbiddenWords = (template?.forbidden_words ?? []).filter(Boolean);
+  const fullText = `${title}\n${bodyOnly}`;
+  const clicheHits = FALLBACK_CLICHE_PHRASES.filter(
+    (phrase) =>
+      fullText.includes(phrase) &&
+      !forbiddenWords.some((fw) => phrase.includes(fw) || fw.includes(phrase)),
+  ).slice(0, 8);
+
+  const antiAiScore = clampScore(95 - clicheHits.length * 9);
+  const citationScore = clampScore(
+    maxRef === 0
+      ? 68
+      : 62 + citationCoverage * 34 - invalidRefs.length * 12,
+  );
+  const headingCount = (bodyOnly.match(/^##\s+/gm) ?? []).length;
+  const structureScore = clampScore(
+    74 +
+      Math.min(headingCount, 3) * 5 +
+      (outline.length >= 3 ? 4 : 0) +
+      (personalViewpoint.trim() ? 3 : 0),
+  );
+
+  const targetRanges: Record<WritingLengthPreset, [number, number]> = {
+    concise: [650, 1350],
+    standard: [950, 2150],
+    deep: [1600, 3100],
+  };
+  const [minTarget] = targetRanges[lengthPreset];
+  let readabilityScore = 92;
+  if (avgParagraphChars > 160) readabilityScore -= 10;
+  if (maxParagraphChars > 220) readabilityScore -= 12;
+  if (paragraphCount < 3) readabilityScore -= 10;
+  if (charCount < minTarget * 0.5) readabilityScore -= 6;
+  readabilityScore = clampScore(readabilityScore);
+
+  const exclamationCount = (bodyOnly.match(/[!！]/g) ?? []).length;
+  const voiceScore = clampScore(
+    90 +
+      (personalViewpoint.trim() ? 4 : 0) -
+      Math.max(0, exclamationCount - 3) * 4,
+  );
+
+  const uniqueTitles = new Set(titleOptions.map((t) => t.trim()).filter(Boolean)).size;
+  const titleLen = Array.from(title.trim()).length;
+  const hasPlaceholder = /[【】]/.test(title);
+  const headlineScore = clampScore(
+    84 +
+      (uniqueTitles >= 3 ? 8 : uniqueTitles >= 2 ? 4 : 0) +
+      (titleLen >= 10 && titleLen <= 36 ? 4 : -6) -
+      (hasPlaceholder ? 14 : 0),
+  );
+
+  const dimensions: DraftQualityDimension[] = [
+    {
+      key: 'anti_ai_cliche',
+      label: '去 AI 味',
+      score: antiAiScore,
+      note:
+        clicheHits.length > 0
+          ? `检测到 ${clicheHits.length} 处常见套话，建议替换为具体细节`
+          : '行文克制自然，未发现明显 AI 套话',
+    },
+    {
+      key: 'citation_grounding',
+      label: '素材溯源',
+      score: citationScore,
+      note:
+        maxRef > 0
+          ? `覆盖 ${citedRefs.length}/${maxRef} 条参考素材${invalidRefs.length > 0 ? `，含 ${invalidRefs.length} 处越界编号` : ''}`
+          : '当前未关联可溯源素材',
+    },
+    {
+      key: 'structure_fit',
+      label: '骨架融合',
+      score: structureScore,
+      note:
+        headingCount >= 2
+          ? `包含 ${headingCount} 处小节标题，与大纲节奏匹配`
+          : '小节层次偏少，可补充清晰的分段小标题',
+    },
+    {
+      key: 'mobile_readability',
+      label: '排版节奏',
+      score: readabilityScore,
+      note:
+        maxParagraphChars > 180
+          ? `最长段落 ${maxParagraphChars} 字，手机端建议切短`
+          : `均段 ${avgParagraphChars} 字，适合公众号手机端阅读`,
+    },
+    {
+      key: 'voice_compliance',
+      label: '观点合规',
+      score: voiceScore,
+      note: personalViewpoint.trim()
+        ? '已融入个人切入立场，语气克制'
+        : '语气平稳，可补充一句独立判断增强辨识度',
+    },
+    {
+      key: 'headline_craft',
+      label: '标题克制度',
+      score: headlineScore,
+      note:
+        uniqueTitles >= 3
+          ? `提供 ${uniqueTitles} 版备选标题，字数与克制度均衡`
+          : '备选标题偏少，可再补充差异化角度',
+    },
+  ];
+
+  const overallScore = clampScore(
+    dimensions.reduce((acc, dim) => acc + dim.score, 0) / dimensions.length,
+  );
+  const grade =
+    overallScore >= 92 ? 'A+' : overallScore >= 84 ? 'A' : overallScore >= 72 ? 'B' : 'C';
+
+  const suggestions: string[] = [];
+  if (clicheHits.length > 0) {
+    suggestions.push('清理文中的过渡套话，改用具体场景、动作或数据直接承接。');
+  }
+  if (maxParagraphChars > 160) {
+    suggestions.push('将超过 140 字的长段落拆成 60–110 字短段，减轻手机端压迫感。');
+  }
+  if (maxRef > 0 && citationCoverage < 1) {
+    suggestions.push('仍有勾选素材未在正文引用，可核对并补齐句末 [n] 溯源编号。');
+  }
+  if (!personalViewpoint.trim()) {
+    suggestions.push('可在开头或结尾补充一句你的独立判断，拉开与通稿的区分度。');
+  }
+  if (suggestions.length === 0) {
+    suggestions.push('成稿结构、溯源与节奏整体均衡，可直接精修开头钩子后排版发布。');
+  }
+
+  const summary =
+    grade === 'A+' || grade === 'A'
+      ? `整体表现稳健，引用覆盖 ${Math.round(citationCoverage * 100)}%，均段 ${avgParagraphChars} 字，适合继续细节精修。`
+      : `当前初稿骨架完整，建议重点优化${dimensions.slice().sort((a, b) => a.score - b.score)[0]?.label ?? '表达细节'}后再发布。`;
+
+  return {
+    overall_score: overallScore,
+    grade,
+    summary,
+    char_count: charCount,
+    paragraph_count: paragraphCount,
+    avg_paragraph_chars: avgParagraphChars,
+    max_paragraph_chars: maxParagraphChars,
+    citation_coverage: citationCoverage,
+    cited_refs: citedRefs,
+    invalid_refs: invalidRefs,
+    cliche_hits: clicheHits,
+    forbidden_hits_scrubbed: 0,
+    dimensions,
+    suggestions: suggestions.slice(0, 3),
+  };
+}
+
+function buildFallbackEditorialPlan(params: {
+  topicTitle: string;
+  angleSummary: string;
+  outline: string[];
+  citations: CitationItem[];
+  personalViewpoint?: string;
+}): DraftEditorialPlan {
+  const { topicTitle, angleSummary, outline, citations, personalViewpoint = '' } = params;
+  const coreThesis = personalViewpoint.trim()
+    ? personalViewpoint.trim()
+    : `围绕「${topicTitle}」，${angleSummary}。`;
+  const readerTakeaway = `读完后能用一手素材核验核心结论，并带走一套可直接验证的下一步判断标准。`;
+  const evidenceAllocation = outline.slice(0, 3).map((section, idx) => {
+    const citation = citations[idx % Math.max(1, citations.length)];
+    return {
+      section,
+      refs: citation ? [citation.ref_index] : [],
+      key_fact: citation
+        ? `${citation.source_name}：${citation.snippet.slice(0, 48)}`
+        : '结合选题背景给出具体观察切口',
+    };
+  });
+  return {
+    core_thesis: coreThesis,
+    reader_takeaway: readerTakeaway,
+    evidence_allocation: evidenceAllocation,
+  };
+}
+
+function enrichFallbackArticle(
+  article: Article | null,
+  topic: TopicBriefing | null,
+  template: Template | null,
+): Article | null {
+  if (!article) return null;
+  const topicTitle = topic?.title ?? article.topic_title ?? article.title;
+  const enrichedVariants = article.draft_variants?.map((variant) => ({
+    ...variant,
+    quality_report:
+      variant.quality_report ??
+      buildFallbackQualityReport({
+        title: variant.title,
+        titleOptions: variant.title_options,
+        outline: variant.outline,
+        contentMarkdown: variant.content_markdown,
+        citations: variant.citations,
+        template,
+        personalViewpoint: article.personal_viewpoint,
+      }),
+    editorial_plan:
+      variant.editorial_plan ??
+      buildFallbackEditorialPlan({
+        topicTitle,
+        angleSummary: variant.angle_summary,
+        outline: variant.outline,
+        citations: variant.citations,
+        personalViewpoint: article.personal_viewpoint,
+      }),
+  }));
+  const activeVariant = enrichedVariants?.find(
+    (variant) => variant.id === article.selected_variant_id,
+  );
+  return {
+    ...article,
+    draft_variants: enrichedVariants,
+    quality_report:
+      article.quality_report ??
+      activeVariant?.quality_report ??
+      buildFallbackQualityReport({
+        title: article.title,
+        titleOptions: article.title_options,
+        outline: article.outline,
+        contentMarkdown: article.content_markdown,
+        citations: article.citations,
+        template,
+        personalViewpoint: article.personal_viewpoint,
+      }),
+    editorial_plan:
+      article.editorial_plan ??
+      activeVariant?.editorial_plan ??
+      buildFallbackEditorialPlan({
+        topicTitle,
+        angleSummary: '紧扣一手资料与可执行判断展开论证',
+        outline: article.outline,
+        citations: article.citations,
+        personalViewpoint: article.personal_viewpoint,
+      }),
+  };
 }
 
 function buildFallbackStudioContext(params: {
@@ -152,13 +486,16 @@ function buildFallbackStudioContext(params: {
     activeTemplates[0]?.id ??
     null;
 
+  const matchedTemplate =
+    activeTemplates.find((t) => t.id === recommendedTemplateId) ?? null;
+
   return {
     topic,
     available_materials: availableMaterials,
     selected_material_ids: selectedMaterialIds,
     active_templates: activeTemplates,
     recommended_template_id: recommendedTemplateId,
-    article,
+    article: enrichFallbackArticle(article, topic, matchedTemplate),
   };
 }
 
@@ -170,6 +507,8 @@ function buildFallbackDraftArticle(
   options?: {
     existingArticle?: Article | null;
     instruction?: string;
+    lengthPreset?: WritingLengthPreset;
+    stylePreset?: WritingStylePreset;
   },
 ): Article {
   const nowIso = new Date().toISOString();
@@ -270,7 +609,7 @@ function buildFallbackDraftArticle(
 
   const opinionTitle = `${topicTitle}：先问清代价，再决定要不要跟进`;
   const checklistTitle = `${topicTitle}实战清单：从一个小试验开始`;
-  const draftVariants: DraftVariant[] = [
+  const rawVariants: DraftVariant[] = [
     {
       id: 'var_1',
       label: '方案 A · 事实深挖版',
@@ -312,6 +651,28 @@ function buildFallbackDraftArticle(
     },
   ];
 
+  const draftVariants: DraftVariant[] = rawVariants.map((variant) => ({
+    ...variant,
+    quality_report: buildFallbackQualityReport({
+      title: variant.title,
+      titleOptions: variant.title_options,
+      outline: variant.outline,
+      contentMarkdown: variant.content_markdown,
+      citations: variant.citations,
+      template,
+      personalViewpoint,
+      lengthPreset: options?.lengthPreset,
+    }),
+    editorial_plan: buildFallbackEditorialPlan({
+      topicTitle,
+      angleSummary: variant.angle_summary,
+      outline: variant.outline,
+      citations: variant.citations,
+      personalViewpoint,
+    }),
+  }));
+
+  const primaryVariant = draftVariants[0];
   const prev = options?.existingArticle ?? null;
 
   return {
@@ -329,6 +690,8 @@ function buildFallbackDraftArticle(
     draft_variants: draftVariants,
     selected_variant_id: 'var_1',
     annotations: [],
+    quality_report: primaryVariant?.quality_report ?? null,
+    editorial_plan: primaryVariant?.editorial_plan ?? null,
     personal_viewpoint: personalViewpoint,
     status: prev?.status ?? 'draft',
     publish_url: prev?.publish_url ?? '',
@@ -381,6 +744,10 @@ export async function generateStudioDraft(
         fallbackDeps.materials,
         fallbackDeps.template,
         payload.personal_viewpoint,
+        {
+          lengthPreset: payload.length_preset,
+          stylePreset: payload.style_preset,
+        },
       ),
     {
       method: 'POST',
@@ -410,6 +777,8 @@ export async function regenerateStudioArticle(
         {
           existingArticle: fallbackDeps.existingArticle,
           instruction: payload.instruction,
+          lengthPreset: payload.length_preset,
+          stylePreset: payload.style_preset,
         },
       ),
     {
@@ -481,6 +850,14 @@ export async function selectStudioArticleVariant(
         outline: next.outline,
         content_markdown: next.content_markdown,
         citations: next.citations,
+        quality_report:
+          next.quality_report !== undefined
+            ? next.quality_report
+            : updated.quality_report,
+        editorial_plan:
+          next.editorial_plan !== undefined
+            ? next.editorial_plan
+            : updated.editorial_plan,
         updated_at: new Date().toISOString(),
       };
     },

@@ -35,6 +35,8 @@ import {
   type StudioImageConfig,
   type Template,
   type TopicBriefing,
+  type WritingLengthPreset,
+  type WritingStylePreset,
 } from '@/shared/types';
 import {
   applyAllStudioArticleAnnotations,
@@ -79,6 +81,25 @@ const STATUS_OPTIONS: ArticleStatus[] = [
   'published',
 ];
 
+const LENGTH_PRESET_OPTIONS: Array<{
+  value: WritingLengthPreset;
+  label: string;
+}> = [
+  { value: 'concise', label: '精炼 (1k字)' },
+  { value: 'standard', label: '标准 (1.6k)' },
+  { value: 'deep', label: '深拆 (2.5k)' },
+];
+
+const STYLE_PRESET_OPTIONS: Array<{
+  value: WritingStylePreset;
+  label: string;
+}> = [
+  { value: 'balanced', label: '模板默认' },
+  { value: 'conversational', label: '口语松弛' },
+  { value: 'sharp', label: '犀利克制' },
+  { value: 'pragmatic', label: '实战手册' },
+];
+
 const EMPTY_ANNOTATIONS: ArticleAnnotation[] = [];
 
 function parsePositiveInt(raw: string | null): number | null {
@@ -109,6 +130,10 @@ export function StudioPage() {
     number | null
   >(null);
   const [personalViewpoint, setPersonalViewpoint] = useState<string>('');
+  const [lengthPreset, setLengthPreset] =
+    useState<WritingLengthPreset>('standard');
+  const [stylePreset, setStylePreset] =
+    useState<WritingStylePreset>('balanced');
 
   // Editable article state
   const [article, setArticle] = useState<Article | null>(null);
@@ -175,6 +200,10 @@ export function StudioPage() {
       ? { ...variant, title: draftTitle, outline: draftOutline, content_markdown: draftMarkdown }
       : variant,
   ), [article?.draft_variants, selectedVariantId, draftTitle, draftOutline, draftMarkdown]);
+  const activeVariant = useMemo(
+    () => draftVariants.find((v) => v.id === selectedVariantId),
+    [draftVariants, selectedVariantId],
+  );
   const annotations = article?.annotations ?? EMPTY_ANNOTATIONS;
   const activeVariantAnnotations = useMemo(() => annotations.filter((annotation) =>
     selectedVariantId === null || annotation.variant_id === selectedVariantId,
@@ -400,6 +429,8 @@ export function StudioPage() {
         material_ids: selectedMaterialIds,
         template_id: selectedTemplateId,
         personal_viewpoint: personalViewpoint.trim(),
+        length_preset: lengthPreset,
+        style_preset: stylePreset,
       };
       const fallbackDeps = { topic, materials: selectedMaterials, template: selectedTemplate };
       const res = article
@@ -439,6 +470,8 @@ export function StudioPage() {
           personal_viewpoint: personalViewpoint.trim(),
           instruction,
           material_ids: selectedMaterialIds,
+          length_preset: lengthPreset,
+          style_preset: stylePreset,
         },
         {
           existingArticle: article,
@@ -1298,6 +1331,42 @@ export function StudioPage() {
                     />
                   </div>
 
+                  <div className="space-y-2.5 border-t border-[#e5e3de] pt-3">
+                    <div className="space-y-1.5">
+                      <SectionLabel>篇幅档位</SectionLabel>
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="篇幅档位">
+                        {LENGTH_PRESET_OPTIONS.map((option) => (
+                          <PillChip
+                            key={option.value}
+                            active={lengthPreset === option.value}
+                            disabled={actionsDisabled}
+                            onClick={() => setLengthPreset(option.value)}
+                            className="px-2.5 py-1 text-[12px]"
+                          >
+                            {option.label}
+                          </PillChip>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <SectionLabel>表达风格</SectionLabel>
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="表达风格">
+                        {STYLE_PRESET_OPTIONS.map((option) => (
+                          <PillChip
+                            key={option.value}
+                            active={stylePreset === option.value}
+                            disabled={actionsDisabled}
+                            onClick={() => setStylePreset(option.value)}
+                            className="px-2.5 py-1 text-[12px]"
+                          >
+                            {option.label}
+                          </PillChip>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="space-y-2 border-t border-[#e5e3de] pt-3">
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
                       <span>已勾选参考素材</span>
@@ -1377,6 +1446,8 @@ export function StudioPage() {
             >
               <StudioInspectorPane
                 article={article}
+                qualityReport={activeVariant?.quality_report ?? article?.quality_report}
+                editorialPlan={activeVariant?.editorial_plan ?? article?.editorial_plan}
                 activeTemplates={activeTemplates}
                 selectedTemplate={selectedTemplate}
                 draftTitle={draftTitle}

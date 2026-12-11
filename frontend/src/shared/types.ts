@@ -280,6 +280,43 @@ export interface CitationItem {
 
 export type AnnotationStatus = 'open' | 'applied' | 'dismissed';
 
+export type WritingLengthPreset = 'concise' | 'standard' | 'deep';
+export type WritingStylePreset = 'balanced' | 'conversational' | 'sharp' | 'pragmatic';
+
+export interface DraftQualityDimension {
+  key: string;
+  label: string;
+  score: number;
+  note: string;
+}
+
+export interface DraftQualityReport {
+  overall_score: number;
+  grade: 'A+' | 'A' | 'B' | 'C' | string;
+  summary: string;
+  char_count: number;
+  paragraph_count: number;
+  avg_paragraph_chars: number;
+  max_paragraph_chars: number;
+  citation_coverage: number;
+  cited_refs: number[];
+  invalid_refs: number[];
+  cliche_hits: string[];
+  forbidden_hits_scrubbed: number;
+  dimensions: DraftQualityDimension[];
+  suggestions: string[];
+}
+
+export interface DraftEditorialPlan {
+  core_thesis: string;
+  reader_takeaway: string;
+  evidence_allocation: Array<{
+    section: string;
+    refs: number[];
+    key_fact: string;
+  }>;
+}
+
 export interface DraftVariant {
   id: string;
   label: string;
@@ -289,6 +326,8 @@ export interface DraftVariant {
   outline: string[];
   content_markdown: string;
   citations: CitationItem[];
+  quality_report?: DraftQualityReport | null;
+  editorial_plan?: DraftEditorialPlan | null;
 }
 
 export interface ArticleAnnotation {
@@ -326,6 +365,8 @@ export interface Article {
   draft_variants?: DraftVariant[];
   selected_variant_id?: string | null;
   annotations?: ArticleAnnotation[];
+  quality_report?: DraftQualityReport | null;
+  editorial_plan?: DraftEditorialPlan | null;
   created_at: string;
   updated_at: string;
 }

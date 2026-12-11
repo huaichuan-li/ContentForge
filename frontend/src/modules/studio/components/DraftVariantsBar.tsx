@@ -16,6 +16,16 @@ function openingExcerpt(markdown: string): string {
   return characters.length > 180 ? `${characters.slice(0, 180).join('')}…` : markdown.trim();
 }
 
+function qualityPillClasses(grade: string): string {
+  if (grade === 'A+' || grade === 'A') {
+    return 'border-[#c4dddd] bg-[#edf5f5] text-[#016a71]';
+  }
+  if (grade === 'B') {
+    return 'border-[#e2d4b7] bg-[#f7f2e7] text-[#8a5a18]';
+  }
+  return 'border-[#dec7ba] bg-[#f7f0eb] text-[#9a3412]';
+}
+
 export function DraftVariantsBar({
   variants,
   selectedVariantId,
@@ -120,11 +130,22 @@ export function DraftVariantsBar({
                     }`}
                   >
                     <header className="space-y-2 border-b border-[#e5e3de] pb-3">
-                      <div className="flex flex-wrap items-baseline justify-between gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <h4 className={`text-[13px] font-medium ${active ? 'text-[#016a71]' : 'text-[#27251e]'}`}>
                           {variant.label}
                         </h4>
-                        <span className="text-[11px] tabular-nums text-[#72706b]">{charCount.toLocaleString('zh-CN')} 字</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] tabular-nums text-[#72706b]">
+                            {charCount.toLocaleString('zh-CN')} 字
+                          </span>
+                          {variant.quality_report && (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums ${qualityPillClasses(variant.quality_report.grade)}`}
+                            >
+                              质检 {variant.quality_report.overall_score} · {variant.quality_report.grade}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <p className="text-[12px] leading-relaxed text-[#72706b]">{variant.angle_summary}</p>
                     </header>

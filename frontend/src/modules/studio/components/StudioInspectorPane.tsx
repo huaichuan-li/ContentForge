@@ -14,11 +14,14 @@ import { Badge, Button, PillChip, SectionLabel } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
   type Article,
+  type DraftEditorialPlan,
+  type DraftQualityReport,
   type StudioGeneratedImage,
   type StudioImageConfig,
   type Template,
 } from '@/shared/types';
 import type { GenerateImagePayload } from '../api';
+import { DraftQualityCard } from './DraftQualityCard';
 import { StudioAnnotationsPanel, type StudioAnnotationsPanelProps } from './StudioAnnotationsPanel';
 import { StudioImagePanel } from './StudioImagePanel';
 
@@ -26,6 +29,8 @@ export type StudioInspectorTab = 'assistant' | 'annotations' | 'images';
 
 interface StudioInspectorPaneProps {
   article: Article | null;
+  qualityReport?: DraftQualityReport | null;
+  editorialPlan?: DraftEditorialPlan | null;
   activeTemplates: Template[];
   selectedTemplate: Template | null;
   draftTitle: string;
@@ -55,6 +60,8 @@ interface StudioInspectorPaneProps {
 
 export function StudioInspectorPane({
   article,
+  qualityReport,
+  editorialPlan,
   activeTemplates,
   selectedTemplate,
   draftTitle,
@@ -175,6 +182,7 @@ export function StudioInspectorPane({
             <div className="rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5 text-[12px] font-normal leading-[1.6] text-[#72706b]">
               在左侧选好话题、结构模板与事实素材并生成初稿后，这里将提供：
               <ul className="mt-2 list-disc space-y-1 pl-4 text-[#72706b]">
+                <li>成稿 6 维质检与一键精修</li>
                 <li>3 版备选标题一键切换</li>
                 <li>文章大纲实时增删调整</li>
                 <li>补充观点微调 & 换模板重写</li>
@@ -237,6 +245,15 @@ export function StudioInspectorPane({
           </div>
         ) : (
           <>
+            {/* 0. Editorial Quality Diagnostics & 1-Click Polish */}
+            <DraftQualityCard
+              qualityReport={qualityReport ?? article.quality_report}
+              editorialPlan={editorialPlan ?? article.editorial_plan}
+              actionsDisabled={actionsDisabled}
+              isRegenerating={isRegenerating}
+              onQuickPolish={onRegenerateWithInstruction}
+            />
+
             {/* 1. AI Micro-Loop Rewrite */}
             <section className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
               <div className="flex items-center justify-between gap-2">
