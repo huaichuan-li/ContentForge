@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.responses import ok
 from app.modules.topics import service
-from app.modules.topics.schemas import ManualTopicCreate, TopicMergeRequest, TopicUpdate
+from app.modules.topics.schemas import (
+    ManualTopicCreate,
+    TopicClusterRequest,
+    TopicMergeRequest,
+    TopicStrategyUpdate,
+    TopicUpdate,
+)
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
@@ -28,9 +34,16 @@ def list_topics(
 
 
 @router.post("/cluster")
-async def cluster_topics(db: DbSession) -> dict[str, Any]:
-    """Run AI clustering + transparent rule scoring on recent materials."""
-    return ok(await service.cluster_recent_materials(db))
+async def cluster_topics(
+    db: DbSession,
+    payload: TopicClusterRequest | None = Body(default=None),  # noqa: B008
+) -> dict[str, Any]:
+    """Screen recent materials and cluster them into today's topics."""
+    return ok(
+        await service.cluster_recent_materials(
+            db, force_recluster=payload is None or payload.force_recluster
+        )
+    )
 
 
 @router.post("/manual")
@@ -49,6 +62,16 @@ def merge_topics(
 ) -> dict[str, Any]:
     """Merge source topic materials into target topic and ignore source."""
     return ok(service.merge_topics(db, payload))
+
+
+@router.get("/strategy")
+def get_screening_strategy(db: DbSession) -> dict[str, Any]:
+    return ok(service.get_screening_strategy(db))
+
+
+@router.put("/strategy")
+def update_screening_strategy(payload: TopicStrategyUpdate, db: DbSession) -> dict[str, Any]:
+    return ok(service.update_screening_strategy(db, payload))
 
 
 @router.get("/{topic_id}")

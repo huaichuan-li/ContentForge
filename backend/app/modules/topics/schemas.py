@@ -5,6 +5,42 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.responses import TopicStatus
+from app.modules.topics.scoring import STRATEGY_PRESETS
+
+
+class TopicStrategyUpdate(BaseModel):
+    """Partial update to the topic screening strategy."""
+
+    preset: str | None = None
+    window_hours: int | None = Field(default=None, ge=6, le=168)
+    max_daily_topics: int | None = Field(default=None, ge=1, le=10)
+    per_source_cap: int | None = Field(default=None, ge=1, le=50)
+    min_material_chars: int | None = Field(default=None, ge=0, le=500)
+    novelty_lookback_days: int | None = Field(default=None, ge=1, le=30)
+    focus_keywords: list[str] | None = None
+    mute_keywords: list[str] | None = None
+    weights: dict[str, float] | None = None
+
+    @field_validator("preset")
+    @classmethod
+    def validate_preset(cls, value: str | None) -> str | None:
+        if value is not None and value not in STRATEGY_PRESETS:
+            raise ValueError("未知的选题筛选策略")
+        return value
+
+    @field_validator("focus_keywords", "mute_keywords")
+    @classmethod
+    def clean_keywords(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [keyword.strip() for keyword in value]
+        if not all(cleaned):
+            raise ValueError("关键词不能为空")
+        return cleaned
+
+
+class TopicClusterRequest(BaseModel):
+    force_recluster: bool = True
 
 
 class ManualTopicCreate(BaseModel):
