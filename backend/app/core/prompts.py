@@ -1,0 +1,823 @@
+"""Prompt compiler, writing presets, and editorial craft playbooks for ContentForge."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass
+class PromptBundle:
+    """Compiled prompt payload and generation parameters for a single LLM pass."""
+
+    system_prompt: str
+    user_prompt: str
+    temperature: float
+    max_tokens: int
+
+
+LENGTH_PRESETS: dict[str, dict[str, Any]] = {
+    "concise": {
+        "id": "concise",
+        "label": "精炼快读",
+        "description": "900–1300 字，短平快重点直击，适合早报速评与即时决策",
+        "word_range": (900, 1300),
+        "paragraph_target": "10–14 个短段，每段 55–110 字，控制在 3 分钟内读完",
+        "instruction": (
+            "全文字数严格控制在 900–1300 字（不含空白）。删掉所有背景铺垫与寒暄，"
+            "前 120 字直接抛出核心变化与判断；正文聚焦 2–3 个高信息密度小节，每段 2–3 句，"
+            "结尾用 1–2 条立刻可执行的动作收束。"
+        ),
+    },
+    "standard": {
+        "id": "standard",
+        "label": "标准深度",
+        "description": "1400–2100 字，兼顾事实证据、原因拆解与可复用做法",
+        "word_range": (1400, 2100),
+        "paragraph_target": "14–22 个自然段，每段 65–135 字，穿插 1–2 处清单拆解",
+        "instruction": (
+            "全文字数控制在 1400–2100 字（不含空白）。兼顾一手事实、底层因果拆解（为什么是现在）"
+            "与可复用做法，每个核心论点至少配 1 个来自素材的具体数字、耗时或动作细节。"
+        ),
+    },
+    "deep": {
+        "id": "deep",
+        "label": "长文深拆",
+        "description": "2200–3000 字，完整展开机理细节、反例边界与对比案例",
+        "word_range": (2200, 3000),
+        "paragraph_target": "20–30 个自然段，每段 70–145 字，辅以分层列表与对比拆解",
+        "instruction": (
+            "全文字数控制在 2200–3000 字（不含空白）。完整展开底层机理与输入/处理/输出细节，"
+            "多源交叉印证，并专门用一节交代反例、失效边界与人工校准门槛，让读者能直接照搬落地。"
+        ),
+    },
+}
+
+
+STYLE_PRESETS: dict[str, dict[str, str]] = {
+    "balanced": {
+        "id": "balanced",
+        "label": "按模板默认",
+        "description": "完全遵循模板设定的语气风格与表达边界",
+        "instruction": "严格沿用模板 tone_style 规定的语气、句式与克制尺度，不做额外腔调偏移。",
+    },
+    "conversational": {
+        "id": "conversational",
+        "label": "口语松弛",
+        "description": "像一线从业者在和同行复盘聊天，短句、口语过渡、少书面官腔",
+        "instruction": (
+            "采用一线从业者私下复盘聊天的口吻：多用短句与日常动词，用自然的问答或转折推进"
+            "（例如「说白了」「有意思的是」「顺着往下看」），坚决去掉公文腔、汇报腔与学术长定语。"
+        ),
+    },
+    "sharp": {
+        "id": "sharp",
+        "label": "犀利克制",
+        "description": "开头反常识切入，观点边界分明，不模棱两可，用事实反驳而非情绪化",
+        "instruction": (
+            "开篇直接戳破流行共识的盲区，观点边界清晰（明确写出「什么成立、什么不成立」），"
+            "拒绝和稀泥与「各有优劣」式废话；用素材中的反差数字、耗时或取舍事实立论，全程冷静克制，不靠感叹号煽情。"
+        ),
+    },
+    "pragmatic": {
+        "id": "pragmatic",
+        "label": "实战手册",
+        "description": "步骤可抄作业、明确输入/输出/前置条件与踩坑边界",
+        "instruction": (
+            "以「明天就能抄作业」为最高准则：尽量把结论拆成「前置条件 → 执行步骤 → 验收标准 / 踩坑边界」，"
+            "步骤与限制条件必须严格来自素材已证实细节，不脑补未出现的参数。"
+        ),
+    },
+}
+
+
+PROMPT_PRESETS_META: dict[str, list[dict[str, Any]]] = {
+    "length_presets": [
+        {
+            "id": item["id"],
+            "label": item["label"],
+            "description": item["description"],
+            "word_range": f"{item['word_range'][0]}–{item['word_range'][1]} 字",
+        }
+        for item in LENGTH_PRESETS.values()
+    ],
+    "style_presets": [
+        {
+            "id": item["id"],
+            "label": item["label"],
+            "description": item["description"],
+        }
+        for item in STYLE_PRESETS.values()
+    ],
+}
+
+
+CATEGORY_CRAFT_PLAYBOOKS: dict[str, dict[str, str]] = {
+    "quick_comment": {
+        "category": "quick_comment",
+        "label": "快讯速评",
+        "pacing": (
+            "开篇 2 句直给新闻事件与反差定性 → 提炼 1–2 个硬核变化 → 归因为什么发生在此刻 → 落回 2 条次日行动。"
+            "切忌回溯行业十年历史或空泛背景铺陈。"
+        ),
+        "structural_fusion": (
+            "把模板的「事实 / 原因 / 行动」压缩进紧凑的早报阅读流：小标题必须改写为具体信息增量"
+            "（如「降价 50% 之后，真正变的是工程成本线」），严禁直接抄写「一、核心事实」这类标签。"
+        ),
+        "detail_standard": (
+            "优先保留发布时间窗口、价格或耗时变化百分比、版本号与开发者一线反馈，每条数据句末紧跟 [n] 标注。"
+        ),
+    },
+    "deep_dive": {
+        "category": "deep_dive",
+        "label": "深度拆解",
+        "pacing": (
+            "具体业务卡点切入 → 先破常见误区 → 分层拆解可复用机制（输入/处理/输出） → 主动交代失效边界与人工校准点。"
+        ),
+        "structural_fusion": (
+            "遵循模板 argument_slots 的逻辑递进，但用具体动作和因果改写小标题；"
+            "段落之间用一句话交代因果咬合，读起来像作者亲手复盘出的长文而非按槽填空。"
+        ),
+        "detail_standard": (
+            "用真实耗时对比、步骤分工、开源结构或团队复盘数字代替「效率极大提升」「架构非常强大」等抽象概括。"
+        ),
+    },
+    "tool_review": {
+        "category": "tool_review",
+        "label": "工具实测",
+        "pacing": (
+            "前 3 句先给「值不值得试、适合谁」的结论 → 交代测试场景与上手门槛 → 摊开真实亮点与明显短板 → 分人群选型建议。"
+        ),
+        "structural_fusion": (
+            "像帮同行朋友做避坑内测报告：小标题直接点出实测发现的具体能力或短板，"
+            "优点克制陈述、局限坦诚摊开，避免软文式吹捧。"
+        ),
+        "detail_standard": (
+            "只写素材中确认存在的配置步骤、协议兼容性、鉴权/排错门槛与耗时体验 [n]，"
+            "严禁编造未出现的跑分、价格或支持列表。"
+        ),
+    },
+    "opinion_clash": {
+        "category": "opinion_clash",
+        "label": "观点对垒",
+        "pacing": (
+            "并排抛出当下最尖锐的两种对立判断 → 先把正方最硬的合理性讲透（Steelman） → "
+            "再切反方忽视的现实摩擦与代价 → 给出跳出二选一的判断坐标。"
+        ),
+        "structural_fusion": (
+            "避免贴标签式的「正方认为 / 反方认为」，而是展示同一变化在不同约束条件下的分化；"
+            "结尾落到可自检的判断维度，并抛出自然评论区问题。"
+        ),
+        "detail_standard": (
+            "正反双方论据均须挂靠素材中的公开复盘、社区讨论或调研数字 [n]，严禁虚构「某业内人士表示」。"
+        ),
+    },
+}
+
+
+VARIANT_BLUEPRINTS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "var_1",
+        "label": "方案 A · 事实深挖版",
+        "angle_summary": "紧扣一手数据与一线案例，层层剖析底层因果与行业拐点",
+        "temperature": 0.65,
+        "editorial_focus": (
+            "【切入角度：事实深挖版】开篇前两句直接用素材中最具体的一手数字、时间线或一线案例切入；"
+            "主体层层追问「为什么恰好在现在出现拐点」，把因果链条和底层机制讲透，用交叉印证代替口号判断。"
+        ),
+    },
+    {
+        "id": "var_2",
+        "label": "方案 B · 观点犀利版",
+        "angle_summary": "反常识判断开篇切入，强化立场张力与独立洞察",
+        "temperature": 0.80,
+        "editorial_focus": (
+            "【切入角度：观点犀利版】开篇前两句必须挑战一个行业或读者的常见直觉/主流结论；"
+            "先公正还原流行观点成立的前提，再用素材中的反例、代价或边界条件做压力测试，"
+            "最终给出边界清晰的独立选型/判断标尺。"
+        ),
+    },
+    {
+        "id": "var_3",
+        "label": "方案 C · 实战清单版",
+        "angle_summary": "聚焦读者高频痛点与可执行步骤，突出避坑与落地清单",
+        "temperature": 0.68,
+        "editorial_focus": (
+            "【切入角度：实战清单版】开篇直接锚定读者日常工作流里的一个高频具体卡点；"
+            "主体把素材中的做法拆解成可复现的分步清单（前置条件、执行动作、验收标准与常见踩坑边界），"
+            "每一步都紧扣素材依据，让读者拿走就能验证。"
+        ),
+    },
+)
+
+
+# 36 authentic Chinese AI-isms / filler phrases kept strictly orthogonal to template forbidden_words.
+AI_CLICHE_PHRASES: tuple[str, ...] = (
+    "值得注意的是",
+    "总而言之",
+    "综上所述",
+    "毫无疑问",
+    "毋庸置疑",
+    "不仅如此",
+    "更重要的是",
+    "与此同时",
+    "显而易见",
+    "众所周知",
+    "是一把双刃剑",
+    "带来了前所未有的",
+    "赋能",
+    "生态闭环",
+    "全链路",
+    "颗粒度",
+    "底层抓手",
+    "痛点难点堵点",
+    "归根结底",
+    "长远来看",
+    "展望未来",
+    "让我们拭目以待",
+    "可谓是",
+    "可以说",
+    "换言之",
+    "不难发现",
+    "总得来说",
+    "总的来说",
+    "从某种意义上讲",
+    "值得深思的是",
+    "不可否认",
+    "换句话说",
+    "换个角度看",
+    "由此可见",
+    "显而易见的事实是",
+    "在某种程度上",
+)
+
+
+AI_CLICHE_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "随着……快速发展/日新月异",
+        re.compile(
+            r"随着[^，。；\n]{1,18}(?:快速发展|飞速发展|日新月异|不断演进|持续迭代|逐步普及)"
+        ),
+    ),
+    (
+        "在……浪潮/背景下",
+        re.compile(r"在[^，。；\n]{1,18}(?:浪潮下|大背景下|时代背景下|风口下|推动下)"),
+    ),
+    (
+        "成为行业新风口/新范式",
+        re.compile(r"成为(?:行业|领域|当下|未来)?(?:新风口|新范式|新常态|新引擎)"),
+    ),
+    (
+        "一方面……另一方面",
+        re.compile(r"一方面[^。\n]{2,60}另一方面"),
+    ),
+    (
+        "正在重塑/重新定义……格局",
+        re.compile(r"正在(?:重塑|重新定义|重构)[^，。；\n]{1,16}(?:格局|生态|未来|边界)"),
+    ),
+    (
+        "不仅是……更是……",
+        re.compile(r"不仅是[^，。；\n]{1,24}[，,]?更是"),
+    ),
+)
+
+
+WECHAT_EDITORIAL_CRAFT_RULES: str = """【公众号高水准编辑铁律】
+1. 骨皮分离 + 隐形融合：严格吸收模板 opening_hook 与 argument_slots 的推进逻辑，但绝不照抄「论点位 1：」「一、先破误区：」「Slot 1」等模板标签，也绝不按槽位生硬套模板；所有 ## 二级小标题必须改写为具体、有信息增量的自然表达（8–22 字），段间过渡顺滑。严禁在正文开头输出 `> 模板骨架：` 等提示词元信息，也无需在文末手动拼接 `### 参考素材溯源` 清单（系统会自动附加）。
+2. 手机端阅读节奏：微信公众平台 90%+ 为手机竖屏阅读。每段严格控制在 2–4 句、60–140 字；绝不出现超过 200 字的闷堵长段。善用短句停顿、1–2 处有序/无序列表拆解复杂步骤，全篇仅加粗最关键的 3–6 处判断（不滥用加粗）。
+3. Show, Don't Tell + 硬核事实溯源：用具体数字、时间、耗时对比与操作动作说话，删掉空洞形容词与「赋能/全链路/颗粒度/值得一提的是/总而言之/毫无疑问/随着……快速发展」等 AI 八股套话。每处来自素材的事实、数据、引述必须在句末标注 `[1]`、`[2]`；严禁编造任何未在素材中出现的数字、人名、版本、价格或案例；严禁触碰模板禁用词。
+4. 标题去标题党与高点击平衡：输出 3 条切口互补的备选标题（事实收益型 / 反差思辨型 / 场景实操型），彻底填充模板 title_formulas 中的所有 `【...】` 占位符，绝不在最终标题中残留 `【`、`】` 或廉价感叹号堆砌。"""
+
+
+_CATEGORY_LABELS: dict[str, str] = {
+    "quick_comment": "快讯速评",
+    "deep_dive": "深度拆解",
+    "tool_review": "工具实测",
+    "opinion_clash": "观点对垒",
+}
+
+
+def select_material_char_budget(count: int) -> int:
+    """Return dynamic per-material content budget based on total selected materials."""
+    if count <= 2:
+        return 3200
+    if count <= 4:
+        return 2200
+    return 1500
+
+
+def _truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
+    cleaned = text.strip()
+    if max_chars <= 0:
+        return ""
+    if len(cleaned) <= max_chars:
+        return cleaned
+    if max_chars <= 16:
+        return cleaned[:max_chars]
+
+    window = cleaned[:max_chars]
+    floor = int(max_chars * 0.72)
+    best_cut = -1
+    for sep in ("\n", "。", "！", "？", "；", ". ", "! ", "? "):
+        pos = window.rfind(sep)
+        if pos >= floor:
+            candidate = pos if sep == "\n" else pos + len(sep.rstrip())
+            best_cut = max(best_cut, candidate)
+    if best_cut >= floor:
+        return window[:best_cut].rstrip()
+    return window[: max_chars - 1].rstrip() + "…"
+
+
+def index_materials_for_prompt(
+    materials: list[dict[str, Any]],
+    *,
+    max_content_chars: int | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize and dynamically budget materials with 1-based ref_index for prompt injection."""
+    budget = (
+        max_content_chars
+        if max_content_chars is not None
+        else select_material_char_budget(len(materials))
+    )
+    indexed: list[dict[str, Any]] = []
+    for idx, material in enumerate(materials, start=1):
+        raw_content = str(material.get("content") or "")
+        raw_ref = material.get("ref_index")
+        raw_mid = material.get("material_id")
+        indexed.append(
+            {
+                "ref_index": raw_ref if raw_ref is not None else idx,
+                "material_id": raw_mid if raw_mid is not None else material.get("id"),
+                "title": material.get("title"),
+                "url": str(material.get("url") or ""),
+                "source_name": str(material.get("source_name") or ""),
+                "summary": str(material.get("summary") or ""),
+                "content": _truncate_at_sentence_boundary(raw_content, budget),
+            }
+        )
+    return indexed
+
+
+def _resolve_length_preset(length_preset: str) -> dict[str, Any]:
+    key = str(length_preset or "standard").strip().lower()
+    return LENGTH_PRESETS.get(key, LENGTH_PRESETS["standard"])
+
+
+def _resolve_style_preset(style_preset: str) -> dict[str, str]:
+    key = str(style_preset or "balanced").strip().lower()
+    return STYLE_PRESETS.get(key, STYLE_PRESETS["balanced"])
+
+
+def _format_material_cards(indexed_materials: list[dict[str, Any]]) -> str:
+    if not indexed_materials:
+        return "（当前未关联可核验素材，请暂停编造任何事实。）"
+    cards: list[str] = []
+    for item in indexed_materials:
+        ref = item["ref_index"]
+        title = str(item.get("title") or f"参考素材 {ref}").strip()
+        source_name = str(item.get("source_name") or "原始素材").strip()
+        material_id = item.get("material_id")
+        header = f"#### [{ref}] {title}（来源：{source_name}｜material_id={material_id}）"
+        lines = [header]
+        if item.get("url"):
+            lines.append(f"- 链接：{item['url']}")
+        if item.get("summary"):
+            lines.append(f"- 摘要：{item['summary']}")
+        if item.get("content"):
+            lines.append(f"- 正文节选：\n{item['content']}")
+        cards.append("\n".join(lines))
+    return "\n\n".join(cards)
+
+
+def compile_editorial_brief(
+    topic: dict[str, Any],
+    materials: list[dict[str, Any]],
+    template: dict[str, Any],
+    *,
+    personal_viewpoint: str = "",
+    instruction: str = "",
+    length_preset: str = "standard",
+    style_preset: str = "balanced",
+    variant_blueprint: dict[str, Any] | None = None,
+    indexed_materials: list[dict[str, Any]] | None = None,
+) -> str:
+    """Compile topic, presets, unpacked template skeleton, and materials into a Markdown brief."""
+    length_cfg = _resolve_length_preset(length_preset)
+    style_cfg = _resolve_style_preset(style_preset)
+    category = str(template.get("category") or "deep_dive").strip()
+    playbook = CATEGORY_CRAFT_PLAYBOOKS.get(category)
+    cards_data = (
+        indexed_materials
+        if indexed_materials is not None
+        else index_materials_for_prompt(materials)
+    )
+
+    sections: list[str] = []
+
+    # Tier-1 overrides first so the model anchors on author stance and micro-loop edits immediately.
+    tier1_lines: list[str] = []
+    if personal_viewpoint.strip():
+        tier1_lines.append(f"- **个人核心观点（必须贯穿立论）**：{personal_viewpoint.strip()}")
+    if instruction.strip():
+        tier1_lines.append(f"- **本轮精修 / 调优指令（最高优先级）**：{instruction.strip()}")
+    if tier1_lines:
+        sections.append("### Tier-1 最高优先级写作指令\n" + "\n".join(tier1_lines))
+
+    # 1. Topic brief
+    topic_lines = [
+        f"- **选题标题**：{str(topic.get('title') or '').strip()}",
+    ]
+    if str(topic.get("one_line_summary") or "").strip():
+        topic_lines.append(f"- **一句话脉络**：{str(topic.get('one_line_summary')).strip()}")
+    if str(topic.get("why_worth_writing") or "").strip():
+        topic_lines.append(f"- **为什么今天值得写**：{str(topic.get('why_worth_writing')).strip()}")
+    sections.append("### 一、选题简报\n" + "\n".join(topic_lines))
+
+    # 2. Writing controls + Category Craft Playbook
+    word_min, word_max = length_cfg["word_range"]
+    control_lines = [
+        (
+            f"- **篇幅档位**：{length_cfg['label']}（目标 {word_min}–{word_max} 字；"
+            f"{length_cfg['paragraph_target']}）——{length_cfg['instruction']}"
+        ),
+        f"- **表达风格**：{style_cfg['label']}——{style_cfg['instruction']}",
+    ]
+    if playbook:
+        control_lines.extend(
+            [
+                f"- **体裁节奏（{playbook['label']}）**：{playbook['pacing']}",
+                f"- **骨架融合要求**：{playbook['structural_fusion']}",
+                f"- **细节密度标准**：{playbook['detail_standard']}",
+            ]
+        )
+    sections.append("### 二、篇幅、腔调与体裁工坊要求\n" + "\n".join(control_lines))
+
+    # 3. Optional Variant Angle Blueprint
+    if variant_blueprint:
+        sections.append(
+            "### 三、本方案专属切入视角\n"
+            f"- **方案标签**：{variant_blueprint['label']}\n"
+            f"- **角度摘要**：{variant_blueprint['angle_summary']}\n"
+            f"- **执行重心**：{variant_blueprint['editorial_focus']}"
+        )
+
+    # 4. Unpacked Template Blueprint
+    raw_hook = template.get("opening_hook")
+    opening_hook = raw_hook if isinstance(raw_hook, dict) else {}
+    hook_type = str(opening_hook.get("hook_type") or "现象反差 + 核心判断先行")
+    hook_instr = str(opening_hook.get("writing_instruction") or "前 3 句点明核心变化与判断。")
+    try:
+        hook_words = int(opening_hook.get("suggested_words") or 130)
+    except (TypeError, ValueError):
+        hook_words = 130
+
+    formulas = [str(f).strip() for f in (template.get("title_formulas") or []) if str(f).strip()]
+    formula_text = (
+        "\n".join(f"  {i}. {f}" for i, f in enumerate(formulas, start=1))
+        if formulas
+        else "  1. 【事件/热点】：【核心变化】背后最值得关注的 3 个信号"
+    )
+
+    raw_slots = list(template.get("argument_slots") or [])
+    slot_lines: list[str] = []
+    for idx, slot in enumerate(raw_slots, start=1):
+        if not isinstance(slot, dict):
+            continue
+        name = str(slot.get("slot_name") or f"段落推进 {idx}").strip()
+        logic = str(slot.get("progression_logic") or "").strip()
+        guidance = str(slot.get("writing_guidance") or "").strip()
+        slot_lines.append(
+            f"  {idx}. 逻辑位置「{name}」｜推进目标：{logic or '承上启下展开事实与分析'}"
+            + (f"｜写法细则：{guidance}" if guidance else "")
+        )
+    slots_text = "\n".join(slot_lines) if slot_lines else "  1. 按「事实锚点 → 因果拆解 → 实操行动」自然推进"
+
+    forbidden = [str(w).strip() for w in (template.get("forbidden_words") or []) if str(w).strip()]
+    forbidden_text = "、".join(forbidden) if forbidden else "无额外指定"
+    tpl_name = str(template.get("name") or "标准图文模板")
+    tone_style = str(template.get("tone_style") or "克制、务实、说人话")
+    case_prefs = str(template.get("case_preferences") or "优先引用一手数据与真实工作流案例")
+    cite_rules = str(
+        template.get("case_citation_rules") or "所有核心事实句末标 [1]/[2]，严禁脱离素材杜撰。"
+    )
+    ending_action = str(
+        template.get("ending_action") or "用可复用清单或低门槛互动问题收尾。"
+    )
+
+    tpl_lines = [
+        f"- **模板名称**：{tpl_name}",
+        f"- **模板语气（tone_style）**：{tone_style}",
+        f"- **开篇钩子（{hook_type}，约 {hook_words} 字）**：{hook_instr}",
+        f"- **论证推进骨架（吸收其逻辑顺序，小标题必须改写为具体内容）**：\n{slots_text}",
+        f"- **标题公式参考（必须彻底替换所有【...】占位符）**：\n{formula_text}",
+        f"- **案例偏好**：{case_prefs}",
+        f"- **溯源铁律**：{cite_rules}",
+        f"- **结尾收束**：{ending_action}",
+        f"- **模板禁用词（全文绝对禁止出现）**：{forbidden_text}",
+    ]
+    sections.append("### 四、模板骨架与风格边界\n" + "\n".join(tpl_lines))
+
+    # 5. Grounded Material Cards
+    sections.append(
+        "### 五、一手参考素材卡片（唯一事实边界，句末用 [1]/[2] 溯源）\n"
+        + _format_material_cards(cards_data)
+    )
+
+    return "\n\n".join(sections)
+
+
+def _draft_json_schema_instructions(*, require_distinct_angle: bool = False) -> str:
+    angle_clause = (
+        "\n- 你的标题、开篇前两句、小标题命名与论证顺序必须鲜明体现所指定的「方案切入视角」，"
+        "不能写成千篇一律的通稿。"
+        if require_distinct_angle
+        else ""
+    )
+    cliche_sample = "、".join(AI_CLICHE_PHRASES[:14])
+    return (
+        f"{WECHAT_EDITORIAL_CRAFT_RULES}{angle_clause}\n\n"
+        f"【额外 AI 套话避坑清单（严禁在正文或标题中出现）】\n{cliche_sample}、"
+        "「随着……快速发展/日新月异」「在……浪潮/背景下」「一方面……另一方面」等。\n\n"
+        "【单轮结构化输出规范】\n"
+        "请严格返回单个合法 JSON 对象，字段顺序与类型如下（先通过 editorial_plan 完成谋篇与素材分配，再落笔正文）：\n"
+        "{\n"
+        '  "editorial_plan": {\n'
+        '    "core_thesis": "一句话核心判断（不超过 45 字）",\n'
+        '    "reader_takeaway": "读者读完能立刻带走的方法或判断标准",\n'
+        '    "evidence_allocation": [\n'
+        '      {"section": "具体小节标题", "refs": [1, 2], "key_fact": "该节重点落地的素材事实"}\n'
+        "    ]\n"
+        "  },\n"
+        '  "title_options": ["事实收益型标题", "反差思辨型标题", "场景实操型标题"],\n'
+        '  "title": "主推标题（与 title_options[0] 保持一致，绝不残留【】占位符）",\n'
+        '  "outline": ["开篇钩子定位", "小节1标题：逻辑要点", "小节2标题：逻辑要点", "结尾收束"],\n'
+        '  "content_markdown": "微信公众平台排版级 Markdown 正文：直接以第一段开篇钩子起笔'
+        '（不要重复输出 # 主标题，不要输出 > 模板骨架 等提示词元信息，也不要手动拼接参考来源附录）；'
+        '使用 ## 二级小标题分段，控制手机端短段节奏，所有引用事实句末带 [1][2] 标注。",\n'
+        '  "citations": [\n'
+        '    {"ref_index": 1, "material_id": 0, "title": "...", "url": "...", "source_name": "...", "snippet": "..."}\n'
+        "  ],\n"
+        '  "self_check": {\n'
+        '    "forbidden_words_clean": true,\n'
+        '    "ai_cliches_avoided": true,\n'
+        '    "all_facts_grounded": true,\n'
+        '    "placeholders_removed": true\n'
+        "  }\n"
+        "}"
+    )
+
+
+def build_draft_prompt(
+    topic: dict[str, Any],
+    materials: list[dict[str, Any]],
+    template: dict[str, Any],
+    *,
+    personal_viewpoint: str = "",
+    instruction: str = "",
+    length_preset: str = "standard",
+    style_preset: str = "balanced",
+) -> PromptBundle:
+    """Build a single-pass high-craft WeChat editorial draft prompt."""
+    system_prompt = (
+        "你是 ContentForge 成稿工作台的资深微信公众号主编兼行业专栏主笔。"
+        "硬约束：模板负责结构，素材负责事实，严禁纯编！所有数据、时间、版本、案例与引述只能来自给定 materials，"
+        "并在句末用 [1]、[2] 标注对应素材编号；绝不能出现模板禁用词与列表中的 AI 惯用套话。\n\n"
+        + _draft_json_schema_instructions(require_distinct_angle=False)
+    )
+    brief = compile_editorial_brief(
+        topic=topic,
+        materials=materials,
+        template=template,
+        personal_viewpoint=personal_viewpoint,
+        instruction=instruction,
+        length_preset=length_preset,
+        style_preset=style_preset,
+    )
+    user_prompt = (
+        f"{brief}\n\n"
+        "---\n"
+        "请基于以上完整编辑简报一次性输出符合 JSON Schema 的高质量成稿。"
+        "先完成 `editorial_plan` 的核心立论与素材分配，再写出自然、锐利、适配手机竖屏阅读的正文。"
+    )
+    return PromptBundle(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.72,
+        max_tokens=6000,
+    )
+
+
+def build_variant_prompt(
+    index: int,
+    topic: dict[str, Any],
+    materials: list[dict[str, Any]],
+    template: dict[str, Any],
+    *,
+    personal_viewpoint: str = "",
+    instruction: str = "",
+    length_preset: str = "standard",
+    style_preset: str = "balanced",
+) -> PromptBundle:
+    """Build one of the 3 differentiated draft variant prompts preserving JSON payload contracts."""
+    if not 0 <= index < len(VARIANT_BLUEPRINTS):
+        raise ValueError(f"Unsupported variant index: {index}")
+
+    blueprint = VARIANT_BLUEPRINTS[index]
+    resolved_length = _resolve_length_preset(length_preset)["id"]
+    resolved_style = _resolve_style_preset(style_preset)["id"]
+    indexed_materials = index_materials_for_prompt(materials)
+
+    system_prompt = (
+        "你是 ContentForge 成稿工作台的资深微信公众号主编。请严格按指定写作方案角度完成一篇可独立发布的成稿。"
+        "开头、标题与论证推进顺序必须鲜明体现该角度，同时严格遵循模板区块逻辑、语气风格与禁用词约束。"
+        "所有事实只能来自给定 materials，句末使用 [1]、[2] 等对应素材编号，严禁纯编。\n\n"
+        + _draft_json_schema_instructions(require_distinct_angle=True)
+    )
+
+    brief = compile_editorial_brief(
+        topic=topic,
+        materials=materials,
+        template=template,
+        personal_viewpoint=personal_viewpoint,
+        instruction=instruction,
+        length_preset=resolved_length,
+        style_preset=resolved_style,
+        variant_blueprint=blueprint,
+        indexed_materials=indexed_materials,
+    )
+
+    payload: dict[str, Any] = {
+        "topic": topic,
+        "template": template,
+        "materials": indexed_materials,
+        "personal_viewpoint": personal_viewpoint,
+        "instruction": instruction,
+        "variant_id": blueprint["id"],
+        "label": blueprint["label"],
+        "angle_summary": blueprint["angle_summary"],
+        "writing_controls": {
+            "length_preset": resolved_length,
+            "style_preset": resolved_style,
+        },
+        "editorial_brief": brief,
+    }
+    return PromptBundle(
+        system_prompt=system_prompt,
+        user_prompt=json.dumps(payload, ensure_ascii=False),
+        temperature=float(blueprint["temperature"]),
+        max_tokens=6000,
+    )
+
+
+def build_revise_selection_prompt(
+    *,
+    selected_text: str,
+    comment: str,
+    context_before: str = "",
+    context_after: str = "",
+    template: dict[str, Any] | None = None,
+    materials: list[dict[str, Any]] | None = None,
+    article_title: str = "",
+) -> PromptBundle:
+    """Build a surgical inline selection revision prompt preserving compatibility contracts."""
+    tpl = template or {}
+    forbidden = list(tpl.get("forbidden_words") or [])
+    tone_style = str(tpl.get("tone_style") or "")
+    indexed_materials = index_materials_for_prompt(materials or [])
+
+    system_prompt = (
+        "你是 ContentForge 成稿工作台的资深文字编辑。请按 comment 只改写 selected_text，"
+        "context_before、context_after 与 article_title 只能用来理解语境与衔接关系，"
+        "严禁扩写到前后段落、严禁重复上下文已有句意或重写全文。\n\n"
+        "改写硬规则：\n"
+        "1. 无缝边界衔接：revised_text 放回 context_before 与 context_after 之间必须语法、人称、标点连贯，"
+        "并保持原有 Markdown 结构（如列表项、加粗或小标题语法）不破损。\n"
+        "2. 去 AI 味与紧缩表达：主动剔除「值得注意的是」「总而言之」「赋能」「可谓是」等 AI 套话，"
+        "用具体动作、数字或直接因果替换空洞形容词；严格遵守 tone_style，绝不能出现 forbidden_words。\n"
+        "3. 事实与溯源铁律：只能引用所给 materials 或 selected_text 已有事实，严禁编造；"
+        "若原选段含有 [1][2] 等来源编号，必须妥善保留；若 comment 要求补充数据/案例，仅允许从 materials "
+        "选取真实细节并在句末标注对应 [n]。\n"
+        "4. 严格返回 JSON 对象："
+        '{"revised_text": "仅替换 selected_text 的文字", "reason": "一句简练的修改说明"}。'
+    )
+
+    inputs: dict[str, Any] = {
+        "selected_text": selected_text,
+        "comment": comment,
+        "context_before": context_before,
+        "context_after": context_after,
+        "article_title": article_title,
+        "tone_style": tone_style,
+        "forbidden_words": forbidden,
+        "materials": indexed_materials,
+        "editorial_guidance": (
+            "只改写 selected_text：确保首尾可直接拼回 context_before 与 context_after 之间，"
+            "保留有效 [n] 溯源编号，彻底避开模板禁用词与 AI 套话。"
+        ),
+    }
+    return PromptBundle(
+        system_prompt=system_prompt,
+        user_prompt=json.dumps(inputs, ensure_ascii=False),
+        temperature=0.50,
+        max_tokens=4000,
+    )
+
+
+def build_extract_template_prompt(
+    category: str,
+    sample_articles: list[str],
+    highlight_note: str = "",
+) -> PromptBundle:
+    """Build a de-contextualized structural skeleton extraction prompt from 1-3 benchmark posts."""
+    norm_cat = category if category in _CATEGORY_LABELS else "deep_dive"
+    cat_label = _CATEGORY_LABELS[norm_cat]
+    playbook = CATEGORY_CRAFT_PLAYBOOKS[norm_cat]
+    cleaned_samples = [
+        _truncate_at_sentence_boundary(str(sample or ""), 4500)
+        for sample in sample_articles[:3]
+        if str(sample or "").strip()
+    ]
+
+    system_prompt = (
+        "你是 ContentForge 模板提炼专家。请对用户提供的 1–3 篇同品类微信公众号高赞样文执行"
+        "「多篇求同、去内容化抽骨架（骨皮分离）」：\n"
+        "1. 多篇求同、剥离专有名词：对比样文的开篇钩子、段落推进节奏、转折机制与结尾收束，"
+        "彻底剥离原文中的具体品牌、人名、产品名、一次性事件与特定数字，只保留可跨题材迁移的通用结构槽位。\n"
+        "2. 精准提炼标题公式（title_formulas）：输出 2–3 条互补切口的公式，"
+        "统一用 `【...】` 标识可替换语义槽（如 `【事件/热点】`、`【核心变化】`、`【反差结论】`、`【数字】`、`【场景痛点】`）。\n"
+        "3. 高可操作性论证槽位（argument_slots）：提炼 2–4 个递进槽位。"
+        "`slot_name` 概括结构角色而非原文具体事例；`progression_logic` 说明这一节为什么接在上一节之后、推进了哪一层认知；"
+        "`writing_guidance` 给出信息密度、证据颗粒度与手机端分段建议。\n"
+        "4. 诚实标注校准建议（extraction_rationale）与合理禁用词（forbidden_words）："
+        "在 extraction_rationale 中写清从几篇样本抽取了什么共性节奏、舍弃了哪些样本特有题材噪音；"
+        "forbidden_words 给出 4–6 个该品类最容易拉低格调的夸大营销词/禁用词。\n\n"
+        "严格返回合法 JSON 对象，包含字段：\n"
+        "suggested_name, category, title_formulas (2-3条字符串数组), "
+        "opening_hook ({hook_type, writing_instruction, suggested_words}), "
+        "argument_slots (2-4个 {slot_name, progression_logic, writing_guidance}), "
+        "case_citation_rules, ending_action, tone_style, forbidden_words (字符串数组), "
+        "case_preferences, extraction_rationale。"
+    )
+
+    samples_md = "\n\n".join(
+        f"#### 标杆样文 {idx}\n{sample}" for idx, sample in enumerate(cleaned_samples, start=1)
+    )
+    user_lines = [
+        f"### 目标模板分类：{cat_label}（{norm_cat}）",
+        f"- **该品类工坊节奏参考**：{playbook['pacing']}",
+    ]
+    if highlight_note.strip():
+        user_lines.append(f"- **人工特别关注点**：{highlight_note.strip()}")
+    user_lines.append(f"\n### 输入标杆样文（共 {len(cleaned_samples)} 篇）\n{samples_md}")
+
+    return PromptBundle(
+        system_prompt=system_prompt,
+        user_prompt="\n".join(user_lines),
+        temperature=0.40,
+        max_tokens=4096,
+    )
+
+
+def build_trial_preview_prompt(
+    template: dict[str, Any],
+    topic: dict[str, Any],
+    materials: list[dict[str, Any]],
+) -> PromptBundle:
+    """Build a realistic trial-writing & template alignment diagnostic prompt."""
+    indexed = index_materials_for_prompt(materials[:4], max_content_chars=1600)
+
+    system_prompt = (
+        "你是 ContentForge 模板试写验证专家。请把待验证模板骨架实际套用到给定历史话题与真实素材上，"
+        "生成一段可直接判断骨架好坏的「试写预览」和一份坦诚的「模板体检诊断」：\n"
+        "1. `preview_title`：套用模板 title_formulas 之一，必须彻底填满所有 `【...】` 占位符，"
+        "严禁残留 `【` 或 `】`，绝不能出现模板禁用词。\n"
+        "2. `preview_outline`：字符串数组，把模板 opening_hook 与每个 argument_slots "
+        "转化成贴合当前选题的具体小标题（不要原样照抄「论点位 1」）。\n"
+        "3. `preview_opening`：写 120–220 字高质量公众号开篇试写（分 2–3 个手机端短段），"
+        "严格遵循模板 opening_hook 与 tone_style，核心事实必须带 `[1]`/`[2]` 标注，零 AI 套话，严禁编造。\n"
+        "4. `alignment_note`：2–3 句坦诚诊断，明确指出这套骨架与当前素材的匹配亮点、"
+        "哪一处槽位或钩子显得生硬或缺少素材支撑，以及一条可落地的模板微调建议。\n\n"
+        "严格返回 JSON 对象：{preview_title, preview_outline, preview_opening, alignment_note}。"
+    )
+
+    brief = compile_editorial_brief(
+        topic=topic,
+        materials=materials[:4],
+        template=template,
+        length_preset="concise",
+        style_preset="balanced",
+        indexed_materials=indexed,
+    )
+    user_prompt = (
+        f"{brief}\n\n"
+        "---\n"
+        "请只输出试写预览（标题、具象化提纲、开篇 120–220 字试写与坦诚对齐诊断）的 JSON 对象。"
+    )
+    return PromptBundle(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.60,
+        max_tokens=3000,
+    )
