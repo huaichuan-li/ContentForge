@@ -12,10 +12,14 @@ from app.core.image_gen import get_image_config_status
 from app.core.responses import ok
 from app.modules.studio import service
 from app.modules.studio.schemas import (
+    StudioAnnotationApplyAllRequest,
+    StudioAnnotationApplyRequest,
+    StudioAnnotationCreateRequest,
     StudioArticleSaveRequest,
     StudioGenerateRequest,
     StudioImageGenerateRequest,
     StudioRegenerateRequest,
+    StudioSelectVariantRequest,
 )
 
 router = APIRouter()
@@ -59,6 +63,44 @@ def save_article(
 ) -> dict[str, Any]:
     """Save editor revisions and article status transitions."""
     return ok(service.save_article_edits(db, article_id, payload))
+
+
+@router.post("/articles/{article_id}/select-variant")
+def select_variant(
+    article_id: int, payload: StudioSelectVariantRequest, db: DbSession
+) -> dict[str, Any]:
+    return ok(service.select_article_variant(db, article_id, payload))
+
+
+@router.get("/articles/{article_id}/annotations")
+def list_annotations(article_id: int, db: DbSession) -> dict[str, Any]:
+    return ok(service.list_article_annotations(db, article_id))
+
+
+@router.post("/articles/{article_id}/annotations")
+def create_annotation(
+    article_id: int, payload: StudioAnnotationCreateRequest, db: DbSession
+) -> dict[str, Any]:
+    return ok(service.create_article_annotation(db, article_id, payload))
+
+
+@router.delete("/articles/{article_id}/annotations/{annotation_id}")
+def delete_annotation(article_id: int, annotation_id: str, db: DbSession) -> dict[str, Any]:
+    return ok(service.delete_article_annotation(db, article_id, annotation_id))
+
+
+@router.post("/articles/{article_id}/annotations/apply-all")
+async def apply_all_annotations(
+    article_id: int, payload: StudioAnnotationApplyAllRequest, db: DbSession
+) -> dict[str, Any]:
+    return ok(await service.apply_all_article_annotations(db, article_id, payload))
+
+
+@router.post("/articles/{article_id}/annotations/{annotation_id}/apply")
+async def apply_annotation(
+    article_id: int, annotation_id: str, payload: StudioAnnotationApplyRequest, db: DbSession
+) -> dict[str, Any]:
+    return ok(await service.apply_article_annotation(db, article_id, annotation_id, payload))
 
 
 @router.post("/articles/{article_id}/export-wechat")

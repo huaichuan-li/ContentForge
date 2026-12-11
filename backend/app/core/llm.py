@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -22,6 +23,13 @@ _CATEGORY_LABELS: dict[str, str] = {
     TemplateCategory.TOOL_REVIEW.value: "工具实测",
     TemplateCategory.OPINION_CLASH.value: "观点对垒",
 }
+
+DRAFT_VARIANT_ANGLES = (
+    ("方案 A · 事实深挖版", "紧扣一手数据与一线案例，层层剖析底层因果与行业拐点"),
+    ("方案 B · 观点犀利版", "反常识判断开篇切入，强化立场张力与独立洞察"),
+    ("方案 C · 实战清单版", "聚焦读者高频痛点与可执行步骤，突出避坑与落地清单"),
+)
+_CITATION = re.compile(r"\[\d+\]")
 
 
 class LLMClient(ABC):
@@ -49,6 +57,32 @@ class LLMClient(ABC):
         instruction: str = "",
     ) -> dict[str, Any]:
         """Generate 3 title options, outline, traceable Markdown draft, and citations."""
+
+    @abstractmethod
+    async def generate_draft_variants(
+        self,
+        topic: dict[str, Any],
+        materials: list[dict[str, Any]],
+        template: dict[str, Any],
+        personal_viewpoint: str = "",
+        instruction: str = "",
+        variant_count: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Generate full drafts from up to three distinct editorial angles."""
+
+    @abstractmethod
+    async def revise_selection(
+        self,
+        *,
+        selected_text: str,
+        comment: str,
+        context_before: str = "",
+        context_after: str = "",
+        template: dict[str, Any] | None = None,
+        materials: list[dict[str, Any]] | None = None,
+        article_title: str = "",
+    ) -> dict[str, str]:
+        """Rewrite only the selected excerpt using the editorial comment."""
 
     @abstractmethod
     async def trial_preview(
@@ -79,6 +113,118 @@ def _scrub_forbidden(text: str, forbidden_words: list[str]) -> str:
         if token and token in result:
             result = result.replace(token, "")
     return re.sub(r"\s{2,}", " ", result).strip()
+
+
+def _scrub_markdown(text: str, forbidden_words: list[str]) -> str:
+    """Remove forbidden words while preserving Markdown whitespace and citation markers."""
+    tokens = [str(word).strip() for word in forbidden_words if str(word).strip()]
+    if not tokens:
+        return text
+    terms = [re.escape(token) for token in sorted(tokens, key=len, reverse=True)]
+    pattern = re.compile("|".join([_CITATION.pattern, *terms]), flags=re.IGNORECASE)
+    previous = None
+    while text != previous:
+        previous = text
+        text = pattern.sub(
+            lambda match: match[0] if _CITATION.fullmatch(match[0]) else "", text
+        )
+    return text
+
+
+def _index_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "ref_index": material.get("ref_index", idx),
+            "material_id": material.get("id"),
+            "title": material.get("title"),
+            "url": material.get("url", ""),
+            "source_name": material.get("source_name", ""),
+            "summary": material.get("summary", ""),
+            "content": str(material.get("content") or "")[:1800],
+        }
+        for idx, material in enumerate(materials, start=1)
+    ]
+
+
+def _variant_citations(
+    materials: list[dict[str, Any]], forbidden: list[str]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "ref_index": idx,
+            "material_id": material.get("id"),
+            "title": _scrub_markdown(str(material.get("title") or f"参考素材 {idx}"), forbidden),
+            "url": str(material.get("url") or ""),
+            "source_name": _scrub_markdown(str(material.get("source_name") or "原始素材"), forbidden),
+            "snippet": _scrub_markdown(_extract_snippet(material, 130), forbidden),
+        }
+        for idx, material in enumerate(materials, start=1)
+    ]
+
+
+def _draft_variant(
+    index: int,
+    draft: dict[str, Any],
+    citations: list[dict[str, Any]],
+    forbidden: list[str],
+) -> dict[str, Any]:
+    title_options = draft.get("title_options")
+    outline = draft.get("outline")
+    content = draft.get("content_markdown")
+    if not isinstance(title_options, list) or not isinstance(outline, list):
+        raise TypeError("LLM draft variant requires title_options and outline arrays")
+    if not isinstance(content, str):
+        raise TypeError("LLM draft variant requires content_markdown")
+
+    def clean_lines(items: list[Any]) -> list[str]:
+        return [
+            cleaned
+            for item in items
+            if isinstance(item, str) and (cleaned := _scrub_markdown(item, forbidden).strip())
+        ]
+
+    options = clean_lines(title_options)
+    sections = clean_lines(outline)
+    body = _scrub_markdown(content, forbidden).strip()
+    if not options or not sections or not body:
+        raise ValueError("LLM draft variant is missing a title, outline or body")
+    title = _scrub_markdown(str(draft.get("title") or options[0]), forbidden).strip()
+    label, angle_summary = DRAFT_VARIANT_ANGLES[index]
+    return {
+        "id": f"var_{index + 1}",
+        "label": label,
+        "angle_summary": angle_summary,
+        "title": title or options[0],
+        "title_options": options,
+        "outline": sections,
+        "content_markdown": body,
+        "citations": [dict(citation) for citation in citations],
+    }
+
+
+def _finalize_selection_revision(
+    selected_text: str,
+    revised_text: str,
+    reason: str,
+    forbidden: list[str],
+    material_refs: set[str],
+) -> dict[str, str]:
+    revised = _scrub_markdown(revised_text, forbidden).strip()
+    clean_reason = _scrub_markdown(reason, forbidden).strip()
+    if not revised or not clean_reason:
+        raise ValueError("LLM selection revision requires revised_text and reason")
+    citation_groups = r"(?:\[\d+\])+"
+    references = re.findall(citation_groups, selected_text)
+    if not references:
+        revised = _CITATION.sub(
+            lambda match: match[0] if match[0] in material_refs else "", revised
+        ).strip()
+    elif re.findall(citation_groups, revised) != references:
+        revised = _CITATION.sub("", revised).strip()
+        revised = " ".join([revised, *references]).strip()
+    leading_space = selected_text[: len(selected_text) - len(selected_text.lstrip())]
+    trailing_space = selected_text[len(selected_text.rstrip()) :]
+    return {"revised_text": leading_space + revised + trailing_space, "reason": clean_reason}
 
 
 def _infer_category(text: str) -> str:
@@ -645,6 +791,195 @@ class MockLLMClient(LLMClient):
             "citations": citations,
         }
 
+    async def generate_draft_variants(
+        self,
+        topic: dict[str, Any],
+        materials: list[dict[str, Any]],
+        template: dict[str, Any],
+        personal_viewpoint: str = "",
+        instruction: str = "",
+        variant_count: int = 3,
+    ) -> list[dict[str, Any]]:
+        subject = str(topic.get("title") or "今日 AI 实战选题")
+        summary = str(topic.get("one_line_summary") or "").strip()
+        viewpoint = personal_viewpoint.strip() or str(topic.get("why_worth_writing") or "").strip()
+        forbidden = template.get("forbidden_words") or []
+        citations = _variant_citations(materials, forbidden)
+        facts = [
+            f"{cite['source_name']}：{cite['snippet'] or cite['title']} [{cite['ref_index']}]"
+            for cite in citations
+        ]
+        refs = "".join(f"[{cite['ref_index']}]" for cite in citations)
+        evidence = "\n".join(f"- {fact}" for fact in facts) or "目前缺少可核对的一手素材。"
+        lead = facts[0] if facts else evidence
+        slots = [
+            (slot.get("slot_name") or "核心论点", slot.get("progression_logic") or "")
+            for slot in template.get("argument_slots") or []
+        ]
+        ending = str(template.get("ending_action") or "欢迎分享可核验的实践结果。")
+        takeaway = viewpoint or "先核对素材与适用条件，再判断能否迁移到自己的工作流。"
+        instruction = instruction.strip()
+
+        schemes = [
+            (
+                [f"{subject}：关键事实与影响", f"从一手资料读懂{subject}", f"{subject}的来龙去脉"],
+                f"要理解「{subject}」发生了什么，先核对一手记录。{lead}",
+                [
+                    ("一手资料与案例", evidence),
+                    ("从现象追到原因", f"{summary or lead}\n\n逐项对照来源，确认结论适用的条件。{refs}"),
+                    ("判断与影响", takeaway),
+                ],
+            ),
+            (
+                [f"{subject}：流行判断漏掉了什么", f"重新审视{subject}", f"{subject}真正值得追问的问题"],
+                f"关于「{subject}」，我主张先问这个判断能不能经受反例。{takeaway}",
+                [
+                    ("检验常见判断", f"讨论「{subject}」时，先明确结论依赖哪些前提。{refs}"),
+                    ("用证据检查立场", evidence),
+                    ("修正判断的条件", f"{summary or takeaway}\n\n如果前提变化，就重新评估结论。"),
+                ],
+            ),
+            (
+                [f"{subject}：可执行的三步清单", f"{subject}的验证与避坑指南", f"怎样把{subject}用到工作中"],
+                f"想把「{subject}」用到工作中？挑一个每天会遇到的小任务，先做一次对照。",
+                [
+                    (
+                        "三步落地清单",
+                        (
+                            "1. 记录当前任务的基线。\n"
+                            f"2. 对照素材，选择一个可复现的环节。{refs}\n"
+                            "3. 比较试验前后的结果，记录适用条件。"
+                        ),
+                    ),
+                    ("用参考案例核对第二步", evidence),
+                    ("常见失误与验收", f"先在一个场景跑通，再扩展范围。{takeaway}"),
+                ],
+            ),
+        ]
+        variants = []
+        count = max(1, min(3, variant_count))
+        for index, (titles, opening, sections) in enumerate(schemes[:count]):
+            template_sections = []
+            for slot_index, (name, focus) in enumerate(slots):
+                fact = facts[(index + slot_index) % len(facts)] if facts else evidence
+                template_sections.append((name, f"{focus}。{fact}" if focus else fact))
+            sections = [*sections[:2], *template_sections, sections[-1]]
+            blocks = [f"# {titles[0]}", opening]
+            if instruction:
+                blocks.append(f"本次调优重点：{instruction}")
+            blocks.extend(f"## {heading}\n\n{body}" for heading, body in sections)
+            blocks.append(f"## 写在最后\n\n{ending}")
+            variants.append(
+                _draft_variant(
+                    index,
+                    {
+                        "title": titles[0],
+                        "title_options": titles,
+                        "outline": ["开头", *(heading for heading, _ in sections), "结尾"],
+                        "content_markdown": "\n\n".join(blocks),
+                    },
+                    citations,
+                    forbidden,
+                )
+            )
+        return variants
+
+    async def revise_selection(
+        self,
+        *,
+        selected_text: str,
+        comment: str,
+        context_before: str = "",
+        context_after: str = "",
+        template: dict[str, Any] | None = None,
+        materials: list[dict[str, Any]] | None = None,
+        article_title: str = "",
+    ) -> dict[str, str]:
+        template = template or {}
+        tone = str(template.get("tone_style") or "")
+        restrained = any(hint in tone + comment for hint in ("克制", "客观", "严谨", "正式"))
+        text = re.sub(
+            r"(?:众所周知|值得注意的是|总的来说|可以说)[，、：:]?",
+            "",
+            selected_text.strip(),
+        )
+        if restrained:
+            for original, replacement in (
+                ("史无前例", "值得关注"),
+                ("绝对", ""),
+                ("完美", ""),
+                ("彻底", ""),
+                ("非常", ""),
+                ("颠覆", "改变"),
+            ):
+                text = text.replace(original, replacement)
+
+        reason = "收紧表述，突出选段的核心信息。"
+        if "清单" in comment:
+            points = [
+                point.strip()
+                for point in re.split(r"[；;。\n]+(?!\s*\[\d+\])", text)
+                if point.strip()
+            ]
+            text = "\n".join(f"- {point}" for point in points)
+            reason = "把原有要点整理为便于执行的清单。"
+        elif "精简" in comment:
+            text = re.sub(
+                r"在这样的背景之下[，、]?|其实[，、]?|在一定程度上|进行进一步的|予以|从而能够",
+                "",
+                text,
+            )
+            reason = "删去铺垫和重复修饰，保留核心信息。"
+        elif "口语" in comment or "口语" in tone:
+            for original, replacement in (
+                ("有助于", "能帮"),
+                ("以便", "这样就能"),
+                ("使用者", "用的人"),
+                ("进行", "做"),
+                ("基于", "根据"),
+            ):
+                text = text.replace(original, replacement)
+            text = ("简单说，" if restrained else "换句话说，") + text
+            reason = "换成更常用的词和更直接的句式。"
+        elif "犀利" in comment:
+            text = ("关键在于：" if restrained else "真正值得追问的是：") + text
+            reason = "把核心判断放在句首，强化论述焦点。"
+        elif restrained:
+            reason = "收敛绝对化修饰，保持语气克制。"
+
+        indexed_materials = _index_materials(materials or [])
+        material_refs = {f"[{material['ref_index']}]" for material in indexed_materials}
+        wants_data = "数据" in comment
+        if wants_data or "案例" in comment:
+            references = set(_CITATION.findall(selected_text))
+            for material in indexed_materials:
+                ref = f"[{material['ref_index']}]"
+                if references and ref not in references:
+                    continue
+                snippet = _extract_snippet(material)
+                if wants_data:
+                    clauses = re.split(r"[。！？；]", f"{snippet}。{material['content']}")
+                    snippet = next(
+                        (_clean_text(part, 120) for part in clauses if re.search(r"\d", part)),
+                        "",
+                    )
+                if snippet:
+                    text = f"{text.rstrip('。')}。素材记录：{snippet.rstrip('。')}。"
+                    if ref not in references:
+                        text += ref
+                    reason = "补充与选段引用对应的可核验素材。"
+                    break
+
+        if not text.strip():
+            text = selected_text
+        if text == selected_text.strip() and "精简" in comment:
+            reason = "原句已简洁，保留关键信息。"
+        elif text == selected_text.strip():
+            text = f"可直接核对的是：{text}" if restrained else f"具体来说，{text}"
+        return _finalize_selection_revision(
+            selected_text, text, reason, template.get("forbidden_words") or [], material_refs
+        )
+
     async def trial_preview(
         self,
         template: dict[str, Any],
@@ -1086,6 +1421,151 @@ class OpenAICompatibleLLMClient(LLMClient):
                     topic, materials, template, personal_viewpoint, instruction
                 )
             logger.error("LLM generate_draft failed (model=%s): %s", self.model, exc)
+            raise _translate_llm_error(
+                exc, model=self.model, base_url=self.base_url, timeout=self.timeout
+            ) from exc
+
+    async def generate_draft_variants(
+        self,
+        topic: dict[str, Any],
+        materials: list[dict[str, Any]],
+        template: dict[str, Any],
+        personal_viewpoint: str = "",
+        instruction: str = "",
+        variant_count: int = 3,
+    ) -> list[dict[str, Any]]:
+        count = max(1, min(3, variant_count))
+        forbidden = template.get("forbidden_words") or []
+        citations = _variant_citations(materials, forbidden)
+        system_prompt = (
+            "你是 ContentForge 成稿工作台写作助手。按指定写作角度完成一篇可独立使用的稿件。"
+            "开头、标题和论证顺序都要体现该角度，同时遵循模板区块、语气和禁用词。"
+            "所有事实只能来自给定 materials，句末使用 [1]、[2] 等对应素材编号，严禁纯编。"
+            "严格返回 JSON 对象：{title, title_options (3条), outline (字符串数组), "
+            "content_markdown, citations ([{ref_index, material_id, title, url, source_name, snippet}])}。"
+        )
+        inputs = {
+            "topic": topic,
+            "template": template,
+            "materials": _index_materials(materials),
+            "personal_viewpoint": personal_viewpoint,
+            "instruction": instruction,
+        }
+
+        async def generate_slot(index: int) -> dict[str, Any]:
+            label, angle_summary = DRAFT_VARIANT_ANGLES[index]
+            draft = await self._call_json(
+                system_prompt,
+                json.dumps(
+                    {
+                        **inputs,
+                        "variant_id": f"var_{index + 1}",
+                        "label": label,
+                        "angle_summary": angle_summary,
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=6000,
+            )
+            return _draft_variant(index, draft, citations, forbidden)
+
+        variants: dict[int, dict[str, Any]] = {}
+        errors: dict[int, Exception] = {}
+        seen_bodies: set[str] = set()
+        pending = list(range(count))
+        for _ in range(2):
+            results = await asyncio.gather(
+                *(generate_slot(index) for index in pending), return_exceptions=True
+            )
+            for index, result in zip(pending, results, strict=True):
+                if isinstance(result, Exception):
+                    errors[index] = result
+                elif isinstance(result, BaseException):
+                    raise result
+                elif result["content_markdown"] in seen_bodies:
+                    errors[index] = ValueError("LLM draft variants must have distinct bodies")
+                else:
+                    variants[index] = result
+                    seen_bodies.add(result["content_markdown"])
+                    errors.pop(index, None)
+            pending = list(errors)
+            if not pending:
+                break
+
+        if errors:
+            logger.warning("LLM draft variants failed for slots %s (model=%s)", pending, self.model)
+            if self.fallback_to_mock:
+                mock_variants = await self._fallback.generate_draft_variants(
+                    topic, materials, template, personal_viewpoint, instruction, count
+                )
+                for index in pending:
+                    variants[index] = mock_variants[index]
+            elif not variants:
+                error = errors[pending[0]]
+                raise _translate_llm_error(
+                    error, model=self.model, base_url=self.base_url, timeout=self.timeout
+                ) from error
+        return [variants[index] for index in sorted(variants)]
+
+    async def revise_selection(
+        self,
+        *,
+        selected_text: str,
+        comment: str,
+        context_before: str = "",
+        context_after: str = "",
+        template: dict[str, Any] | None = None,
+        materials: list[dict[str, Any]] | None = None,
+        article_title: str = "",
+    ) -> dict[str, str]:
+        system_prompt = (
+            "你是 ContentForge 成稿工作台的文字编辑。按 comment 只改写 selected_text，"
+            "前后文和标题只能用来理解语境，禁止扩写到其他段落或重写全文。"
+            "遵循 tone_style 和 forbidden_words，保持 Markdown 结构及原有 [1][2] 等来源编号。"
+            "事实只能引用所给 materials。严格返回 JSON 对象："
+            '{"revised_text": "选段替换文字", "reason": "一句修改说明"}。'
+        )
+        template = template or {}
+        forbidden = template.get("forbidden_words") or []
+        indexed_materials = _index_materials(materials or [])
+        inputs = {
+            "selected_text": selected_text,
+            "comment": comment,
+            "context_before": context_before,
+            "context_after": context_after,
+            "article_title": article_title,
+            "tone_style": template.get("tone_style") or "",
+            "forbidden_words": forbidden,
+            "materials": indexed_materials,
+        }
+        try:
+            data = await self._call_json(
+                system_prompt, json.dumps(inputs, ensure_ascii=False), max_tokens=4000
+            )
+            revised_text = data.get("revised_text")
+            reason = data.get("reason")
+            if not isinstance(revised_text, str) or not isinstance(reason, str):
+                raise TypeError("LLM selection revision requires revised_text and reason strings")
+            return _finalize_selection_revision(
+                selected_text,
+                revised_text,
+                reason,
+                forbidden,
+                {f"[{material['ref_index']}]" for material in indexed_materials},
+            )
+        except Exception as exc:
+            if self.fallback_to_mock:
+                logger.warning("OpenAI revise_selection failed (%s); falling back to mock.", exc)
+                return await self._fallback.revise_selection(
+                    selected_text=selected_text,
+                    comment=comment,
+                    context_before=context_before,
+                    context_after=context_after,
+                    template=template,
+                    materials=materials,
+                    article_title=article_title,
+                )
+            logger.error("LLM revise_selection failed (model=%s): %s", self.model, exc)
             raise _translate_llm_error(
                 exc, model=self.model, base_url=self.base_url, timeout=self.timeout
             ) from exc

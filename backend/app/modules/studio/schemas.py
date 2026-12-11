@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from typing import Self
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.responses import ArticleStatus
 
@@ -14,6 +16,7 @@ class StudioGenerateRequest(BaseModel):
     material_ids: list[int] = Field(default_factory=list)
     template_id: int = Field(..., ge=1)
     personal_viewpoint: str = Field(default="", max_length=1000)
+    variant_count: int = Field(default=3, ge=1, le=3)
 
     @field_validator("personal_viewpoint")
     @classmethod
@@ -28,6 +31,7 @@ class StudioRegenerateRequest(BaseModel):
     personal_viewpoint: str | None = Field(default=None, max_length=1000)
     instruction: str | None = Field(default=None, max_length=1000)
     material_ids: list[int] | None = Field(default=None)
+    variant_count: int = Field(default=3, ge=1, le=3)
 
     @field_validator("personal_viewpoint", "instruction")
     @classmethod
@@ -54,6 +58,40 @@ class StudioArticleSaveRequest(BaseModel):
         if not cleaned:
             raise ValueError("稿件标题不能为空")
         return cleaned
+
+
+class StudioSelectVariantRequest(BaseModel):
+    variant_id: str = Field(min_length=1, max_length=64)
+    current_title: str | None = None
+    current_title_options: list[str] | None = None
+    current_outline: list[str] | None = None
+    current_content_markdown: str | None = None
+
+
+class StudioAnnotationCreateRequest(BaseModel):
+    selected_text: str = Field(min_length=1, max_length=4000)
+    start_offset: int = Field(ge=0)
+    end_offset: int = Field(gt=0)
+    comment: str = Field(min_length=1, max_length=1000)
+    variant_id: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> Self:
+        if self.end_offset <= self.start_offset:
+            raise ValueError("标注结束位置必须大于开始位置")
+        if not self.selected_text.strip() or not self.comment.strip():
+            raise ValueError("选中文本和标注意见不能为空")
+        return self
+
+
+class StudioAnnotationApplyRequest(BaseModel):
+    content_markdown: str | None = None
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+class StudioAnnotationApplyAllRequest(BaseModel):
+    content_markdown: str | None = None
+    variant_id: str | None = Field(default=None, max_length=64)
 
 
 class StudioImageGenerateRequest(BaseModel):

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import uuid
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,7 +20,12 @@ from app.core.image_gen import (
     get_image_generator_client,
     is_safe_image_url,
 )
-from app.core.llm import get_llm_client
+from app.core.llm import (
+    DRAFT_VARIANT_ANGLES,
+    MockLLMClient,
+    OpenAICompatibleLLMClient,
+    get_llm_client,
+)
 from app.core.models import (
     Article,
     Material,
@@ -30,13 +37,105 @@ from app.core.models import (
 )
 from app.core.responses import ArticleStatus, TemplateStatus, TopicStatus
 from app.modules.studio.schemas import (
+    StudioAnnotationApplyAllRequest,
+    StudioAnnotationApplyRequest,
+    StudioAnnotationCreateRequest,
     StudioArticleSaveRequest,
     StudioGenerateRequest,
     StudioImageGenerateRequest,
     StudioRegenerateRequest,
+    StudioSelectVariantRequest,
 )
 
 MAX_IMAGES_PER_ARTICLE = 12
+_VARIANT_EDIT_FIELDS = ("title", "title_options", "outline", "content_markdown")
+_ANNOTATION_CONTEXT_CHARS = 500
+_ANNOTATION_SPAN_NOT_FOUND = "未能在当前正文中定位到标注片段，请重新选中文本后添加标注"
+_BUILTIN_DRAFT_METHODS = (MockLLMClient.generate_draft, OpenAICompatibleLLMClient.generate_draft)
+_BUILTIN_VARIANT_METHODS = (
+    MockLLMClient.generate_draft_variants,
+    OpenAICompatibleLLMClient.generate_draft_variants,
+)
+
+
+def _variants_key(article_id: int) -> str:
+    return f"studio_variants:{article_id}"
+
+
+def _annotations_key(article_id: int) -> str:
+    return f"studio_annotations:{article_id}"
+
+
+def _read_studio_state(db: Session, key: str) -> dict[str, Any]:
+    row = db.get(RuntimeKV, key, populate_existing=True)
+    return row.value if row is not None and isinstance(row.value, dict) else {}
+
+
+def _state_items(state: dict[str, Any]) -> list[dict[str, Any]]:
+    items = state.get("items")
+    return [dict(item) for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _write_studio_state(db: Session, key: str, value: dict[str, Any]) -> None:
+    row = db.get(RuntimeKV, key)
+    now = utcnow()
+    if row is None:
+        try:
+            with db.begin_nested():
+                db.add(RuntimeKV(key=key, value=value, updated_at=now))
+            return
+        except IntegrityError:
+            row = db.get(RuntimeKV, key, populate_existing=True)
+            if row is None:
+                raise
+    row.value = value
+    row.updated_at = now
+
+
+def _get_article(db: Session, article_id: int) -> Article:
+    article = db.get(Article, article_id)
+    if article is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    return article
+
+
+def _lock_article(
+    db: Session, article_id: int, expected_updated_at: datetime | None = None
+) -> Article:
+    # Serialize related writes on PostgreSQL and SQLite without holding a lock during LLM I/O.
+    db.execute(
+        update(Article)
+        .where(Article.id == article_id)
+        .values(updated_at=Article.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    article = db.get(Article, article_id, populate_existing=True)
+    if article is None:
+        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    if expected_updated_at is not None and article.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail="稿件已更新，请刷新后重试")
+    return article
+
+
+def _find_variant(
+    variants: list[dict[str, Any]], variant_id: str | None
+) -> dict[str, Any] | None:
+    return next((variant for variant in variants if variant["id"] == variant_id), None)
+
+
+def _copy_variant_to_article(article: Article, variant: dict[str, Any]) -> None:
+    for field in (*_VARIANT_EDIT_FIELDS, "citations"):
+        setattr(article, field, variant[field])
+
+
+def _save_variants(
+    db: Session, article_id: int, selected_variant_id: str, variants: list[dict[str, Any]]
+) -> None:
+    _write_studio_state(
+        db,
+        _variants_key(article_id),
+        {"selected_variant_id": selected_variant_id, "items": variants},
+    )
 
 
 def _serialize_material(material: Material) -> dict[str, Any]:
@@ -128,6 +227,7 @@ def _serialize_topic(
 
 
 def _serialize_article(db: Session, article: Article) -> dict[str, Any]:
+    variants = _read_studio_state(db, _variants_key(article.id))
     topic_title: str | None = None
     if article.topic_id is not None:
         topic = db.get(TopicBriefing, article.topic_id)
@@ -153,6 +253,9 @@ def _serialize_article(db: Session, article: Article) -> dict[str, Any]:
         "outline": list(article.outline or []),
         "content_markdown": article.content_markdown,
         "citations": list(article.citations or []),
+        "draft_variants": _state_items(variants),
+        "selected_variant_id": variants.get("selected_variant_id"),
+        "annotations": _state_items(_read_studio_state(db, _annotations_key(article.id))),
         "personal_viewpoint": article.personal_viewpoint,
         "status": article.status,
         "publish_url": article.publish_url,
@@ -218,6 +321,65 @@ def _normalize_citations(
         }
         for idx, mat in enumerate(materials, start=1)
     ]
+
+
+async def _generate_variants(
+    *,
+    topic: dict[str, Any],
+    materials: list[Material],
+    template: dict[str, Any],
+    personal_viewpoint: str,
+    instruction: str | None = None,
+    variant_count: int,
+    fallback_title: str,
+) -> list[dict[str, Any]]:
+    client = get_llm_client()
+    generate_variants = getattr(client, "generate_draft_variants", None)
+    args: dict[str, Any] = {
+        "topic": topic,
+        "materials": [_material_to_llm_dict(material) for material in materials],
+        "template": template,
+        "personal_viewpoint": personal_viewpoint,
+    }
+    if instruction is not None:
+        args["instruction"] = instruction
+    # A single-draft integration may override the old method or supply only that method.
+    legacy_override = (
+        getattr(generate_variants, "__func__", None) in _BUILTIN_VARIANT_METHODS
+        and getattr(client.generate_draft, "__func__", None) not in _BUILTIN_DRAFT_METHODS
+    )
+    if variant_count == 1 and (not callable(generate_variants) or legacy_override):
+        draft = await client.generate_draft(**args)
+        label, angle_summary = DRAFT_VARIANT_ANGLES[0]
+        drafts = [{**draft, "id": "var_1", "label": label, "angle_summary": angle_summary}]
+    else:
+        drafts = await generate_variants(**args, variant_count=variant_count)
+    if not drafts:
+        raise HTTPException(status_code=502, detail="模型未返回可用的稿件方案")
+
+    variants = []
+    for draft in drafts:
+        title_options = [
+            str(option).strip()
+            for option in (draft.get("title_options") or [])
+            if str(option).strip()
+        ]
+        title = str(draft.get("title") or (title_options[0] if title_options else fallback_title)).strip()
+        variants.append(
+            {
+                "id": draft["id"],
+                "label": draft["label"],
+                "angle_summary": draft["angle_summary"],
+                "title": title,
+                "title_options": title_options or [title],
+                "outline": [
+                    str(item).strip() for item in (draft.get("outline") or []) if str(item).strip()
+                ],
+                "content_markdown": str(draft.get("content_markdown") or "").strip(),
+                "citations": _normalize_citations(draft.get("citations"), materials),
+            }
+        )
+    return variants
 
 
 def get_studio_context(
@@ -340,36 +502,20 @@ async def generate_article_draft(
         "one_line_summary": topic.one_line_summary,
         "why_worth_writing": topic.why_worth_writing,
     }
-    template_dict = _serialize_template(template)
-    material_dicts = [_material_to_llm_dict(m) for m in materials]
-
-    llm_client = get_llm_client()
-    draft = await llm_client.generate_draft(
+    variants = await _generate_variants(
         topic=topic_dict,
-        materials=material_dicts,
-        template=template_dict,
+        materials=materials,
+        template=_serialize_template(template),
         personal_viewpoint=payload.personal_viewpoint,
+        variant_count=payload.variant_count,
+        fallback_title=topic.title,
     )
-
-    title_options = [
-        str(opt).strip() for opt in (draft.get("title_options") or []) if str(opt).strip()
-    ]
-    title = str(draft.get("title") or (title_options[0] if title_options else topic.title)).strip()
-    if not title_options:
-        title_options = [title]
-    outline = [str(item).strip() for item in (draft.get("outline") or []) if str(item).strip()]
-    content_markdown = str(draft.get("content_markdown") or "").strip()
-    citations = _normalize_citations(draft.get("citations"), materials)
+    selected = variants[0]
 
     now = utcnow()
     article = Article(
         topic_id=topic.id,
         template_id=template.id,
-        title=title,
-        title_options=title_options,
-        outline=outline,
-        content_markdown=content_markdown,
-        citations=citations,
         personal_viewpoint=payload.personal_viewpoint,
         status=ArticleStatus.DRAFT.value,
         publish_url="",
@@ -379,11 +525,14 @@ async def generate_article_draft(
         created_at=now,
         updated_at=now,
     )
+    _copy_variant_to_article(article, selected)
     db.add(article)
 
     topic.status = TopicStatus.DRAFTED.value
     topic.updated_at = now
 
+    db.flush()
+    _save_variants(db, article.id, selected["id"], variants)
     db.commit()
     db.refresh(article)
     return _serialize_article(db, article)
@@ -394,9 +543,8 @@ async def regenerate_article_draft(
     article_id: int,
     payload: StudioRegenerateRequest,
 ) -> dict[str, Any]:
-    article = db.get(Article, article_id)
-    if article is None:
-        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
+    article = _get_article(db, article_id)
+    original_updated_at = article.updated_at
 
     target_template_id = payload.template_id or article.template_id
     if target_template_id is None:
@@ -458,34 +606,25 @@ async def regenerate_article_draft(
     )
     instruction = payload.instruction or ""
 
-    llm_client = get_llm_client()
-    draft = await llm_client.generate_draft(
+    variants = await _generate_variants(
         topic=topic_dict,
-        materials=[_material_to_llm_dict(m) for m in materials],
+        materials=materials,
         template=_serialize_template(template),
         personal_viewpoint=viewpoint,
         instruction=instruction,
+        variant_count=payload.variant_count,
+        fallback_title=article.title,
     )
-
-    title_options = [
-        str(opt).strip() for opt in (draft.get("title_options") or []) if str(opt).strip()
-    ]
-    title = str(draft.get("title") or (title_options[0] if title_options else article.title)).strip()
-    if not title_options:
-        title_options = [title]
-
+    selected = variants[0]
+    article = _lock_article(db, article_id, original_updated_at)
     article.template_id = template.id
-    article.title = title
-    article.title_options = title_options
-    article.outline = [
-        str(item).strip() for item in (draft.get("outline") or []) if str(item).strip()
-    ]
-    article.content_markdown = str(draft.get("content_markdown") or "").strip()
-    article.citations = _normalize_citations(draft.get("citations"), materials)
+    _copy_variant_to_article(article, selected)
     article.personal_viewpoint = viewpoint
     article.generation_count = (article.generation_count or 1) + 1
     article.updated_at = utcnow()
 
+    _save_variants(db, article.id, selected["id"], variants)
+    _write_studio_state(db, _annotations_key(article.id), {"items": []})
     db.commit()
     db.refresh(article)
     return _serialize_article(db, article)
@@ -496,21 +635,314 @@ def save_article_edits(
     article_id: int,
     payload: StudioArticleSaveRequest,
 ) -> dict[str, Any]:
-    article = db.get(Article, article_id)
-    if article is None:
-        raise HTTPException(status_code=404, detail=f"稿件 #{article_id} 不存在")
-
-    updates = payload.model_dump(exclude_unset=True)
+    article = _lock_article(db, article_id)
+    updates = payload.model_dump(exclude_none=True, mode="json")
     for field, value in updates.items():
-        if field == "status" and value is not None:
-            setattr(article, field, value.value if hasattr(value, "value") else str(value))
-        else:
-            setattr(article, field, value)
+        setattr(article, field, value)
 
     article.updated_at = utcnow()
+    state = _read_studio_state(db, _variants_key(article_id))
+    variants = _state_items(state)
+    selected_id = state.get("selected_variant_id")
+    selected = _find_variant(variants, selected_id)
+    if selected is not None:
+        selected.update({field: getattr(article, field) for field in _VARIANT_EDIT_FIELDS})
+        _save_variants(db, article_id, selected["id"], variants)
     db.commit()
     db.refresh(article)
     return _serialize_article(db, article)
+
+
+def select_article_variant(
+    db: Session, article_id: int, payload: StudioSelectVariantRequest
+) -> dict[str, Any]:
+    article = _lock_article(db, article_id)
+    state = _read_studio_state(db, _variants_key(article_id))
+    variants = _state_items(state)
+    target = _find_variant(variants, payload.variant_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"稿件方案 {payload.variant_id} 不存在")
+
+    selected = _find_variant(variants, state.get("selected_variant_id"))
+    if selected is not None:
+        for field in _VARIANT_EDIT_FIELDS:
+            edit = getattr(payload, f"current_{field}")
+            selected[field] = getattr(article, field) if edit is None else edit
+
+    _copy_variant_to_article(article, target)
+    article.updated_at = utcnow()
+    _save_variants(db, article_id, target["id"], variants)
+    db.commit()
+    return _serialize_article(db, article)
+
+
+def list_article_annotations(db: Session, article_id: int) -> list[dict[str, Any]]:
+    _get_article(db, article_id)
+    return _state_items(_read_studio_state(db, _annotations_key(article_id)))
+
+
+def create_article_annotation(
+    db: Session, article_id: int, payload: StudioAnnotationCreateRequest
+) -> dict[str, Any]:
+    _lock_article(db, article_id)
+    variant_id = payload.variant_id
+    if variant_id is None:
+        variant_id = _read_studio_state(db, _variants_key(article_id)).get("selected_variant_id")
+    now = utcnow().isoformat()
+    annotation = {
+        **payload.model_dump(),
+        "id": f"ann_{uuid.uuid4().hex[:10]}",
+        "variant_id": variant_id,
+        "comment": payload.comment.strip(),
+        "status": "open",
+        "revised_text": "",
+        "revision_reason": "",
+        "created_at": now,
+        "updated_at": now,
+    }
+    annotations = list_article_annotations(db, article_id)
+    _write_studio_state(db, _annotations_key(article_id), {"items": [*annotations, annotation]})
+    db.commit()
+    return annotation
+
+
+def _find_annotation(
+    annotations: list[dict[str, Any]], annotation_id: str
+) -> dict[str, Any]:
+    for annotation in annotations:
+        if annotation["id"] == annotation_id:
+            return annotation
+    raise HTTPException(status_code=404, detail=f"标注 {annotation_id} 不存在")
+
+
+def delete_article_annotation(db: Session, article_id: int, annotation_id: str) -> dict[str, Any]:
+    _lock_article(db, article_id)
+    annotations = list_article_annotations(db, article_id)
+    annotations.remove(_find_annotation(annotations, annotation_id))
+    _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
+    db.commit()
+    return {"deleted": True, "id": annotation_id, "annotations": annotations}
+
+
+def _resolve_annotation_span(
+    working: str, annotation: dict[str, Any]
+) -> tuple[int, int] | None:
+    start = annotation["start_offset"]
+    end = annotation["end_offset"]
+    selected_text = annotation["selected_text"]
+    if working[start:end] == selected_text:
+        return start, end
+
+    nearest = None
+    position = working.find(selected_text)
+    while position >= 0:
+        if nearest is None or abs(position - start) < abs(nearest - start):
+            nearest = position
+        if position >= start:
+            break
+        position = working.find(selected_text, position + 1)
+    return (nearest, nearest + len(selected_text)) if nearest is not None else None
+
+
+def _annotation_revision_context(
+    db: Session, article: Article, variant: dict[str, Any] | None
+) -> dict[str, Any]:
+    template = db.get(Template, article.template_id) if article.template_id else None
+    citations = variant["citations"] if variant is not None else article.citations
+    cited_ids = [
+        citation["material_id"]
+        for citation in citations or []
+        if isinstance(citation, dict) and isinstance(citation.get("material_id"), int)
+    ]
+    materials = {
+        material.id: _material_to_llm_dict(material)
+        for material in _fetch_materials_ordered(db, cited_ids)
+    }
+    return {
+        "template": _serialize_template(template) if template is not None else None,
+        "article_title": variant["title"] if variant is not None else article.title,
+        "materials": [
+            {**materials[citation["material_id"]], "ref_index": citation.get("ref_index") or index}
+            for index, citation in enumerate(citations or [], start=1)
+            if isinstance(citation, dict)
+            and isinstance(citation.get("material_id"), int)
+            and citation["material_id"] in materials
+        ],
+    }
+
+
+async def _revise_annotated_span(
+    *,
+    working: str,
+    span: tuple[int, int],
+    annotation: dict[str, Any],
+    annotations: list[dict[str, Any]],
+    variant_id: str | None,
+    revision_context: dict[str, Any],
+    comment: str,
+) -> str:
+    start, end = span
+    result = await get_llm_client().revise_selection(
+        selected_text=working[start:end],
+        comment=comment,
+        context_before=working[max(0, start - _ANNOTATION_CONTEXT_CHARS) : start],
+        context_after=working[end : end + _ANNOTATION_CONTEXT_CHARS],
+        **revision_context,
+    )
+    revised_text = result["revised_text"]
+    delta = len(revised_text) - (end - start)
+    now = utcnow().isoformat()
+    annotation.update(
+        {
+            "comment": comment,
+            "status": "applied",
+            "start_offset": start,
+            "end_offset": start + len(revised_text),
+            "revised_text": revised_text,
+            "revision_reason": result["reason"],
+            "updated_at": now,
+        }
+    )
+    if delta:
+        for other in annotations:
+            if other["status"] != "open" or other["start_offset"] < end:
+                continue
+            other_variant = other.get("variant_id")
+            matches_unscoped = other_variant is None and (
+                working[other["start_offset"] : other["end_offset"]] == other["selected_text"]
+            )
+            if other_variant == variant_id or matches_unscoped:
+                other["start_offset"] += delta
+                other["end_offset"] += delta
+                other["updated_at"] = now
+    return working[:start] + revised_text + working[end:]
+
+
+def _persist_annotation_revisions(
+    db: Session,
+    *,
+    article_id: int,
+    expected_updated_at: datetime,
+    original_annotations: list[dict[str, Any]],
+    annotations: list[dict[str, Any]],
+    content_markdown: str,
+    variant_id: str | None,
+) -> Article:
+    article = _lock_article(db, article_id, expected_updated_at)
+    if list_article_annotations(db, article_id) != original_annotations:
+        raise HTTPException(status_code=409, detail="稿件标注已更新，请刷新后重试")
+    variant_state = _read_studio_state(db, _variants_key(article_id))
+    active_variant_id = variant_state.get("selected_variant_id")
+    variants = _state_items(variant_state)
+    target = _find_variant(variants, variant_id)
+    if target is None or variant_id == active_variant_id:
+        article.content_markdown = content_markdown
+    if target is not None:
+        target["content_markdown"] = content_markdown
+        _save_variants(db, article_id, active_variant_id, variants)
+    article.updated_at = utcnow()
+    _write_studio_state(db, _annotations_key(article_id), {"items": annotations})
+    db.commit()
+    return article
+
+
+async def apply_article_annotation(
+    db: Session, article_id: int, annotation_id: str, payload: StudioAnnotationApplyRequest
+) -> dict[str, Any]:
+    article = _get_article(db, article_id)
+    original_updated_at = article.updated_at
+    original_annotations = list_article_annotations(db, article_id)
+    annotations = [dict(annotation) for annotation in original_annotations]
+    annotation = _find_annotation(annotations, annotation_id)
+    if annotation["status"] == "open":
+        working = payload.content_markdown
+        if working is None:
+            working = article.content_markdown
+        span = _resolve_annotation_span(working, annotation)
+        if span is None:
+            raise HTTPException(status_code=409, detail=_ANNOTATION_SPAN_NOT_FOUND)
+
+        active_id = _read_studio_state(db, _variants_key(article_id)).get("selected_variant_id")
+        working = await _revise_annotated_span(
+            working=working,
+            span=span,
+            annotation=annotation,
+            annotations=annotations,
+            variant_id=active_id,
+            revision_context=_annotation_revision_context(db, article, None),
+            comment=(payload.comment or "").strip() or annotation["comment"],
+        )
+        article = _persist_annotation_revisions(
+            db,
+            article_id=article_id,
+            expected_updated_at=original_updated_at,
+            original_annotations=original_annotations,
+            annotations=annotations,
+            content_markdown=working,
+            variant_id=active_id,
+        )
+    return {"article": _serialize_article(db, article), "annotation": annotation, "annotations": annotations}
+
+
+async def apply_all_article_annotations(
+    db: Session, article_id: int, payload: StudioAnnotationApplyAllRequest
+) -> dict[str, Any]:
+    article = _get_article(db, article_id)
+    original_updated_at = article.updated_at
+    variant_state = _read_studio_state(db, _variants_key(article_id))
+    active_variant_id = variant_state.get("selected_variant_id")
+    variant_id = payload.variant_id if payload.variant_id is not None else active_variant_id
+    variant = _find_variant(_state_items(variant_state), variant_id)
+    inactive_variant = variant if variant_id != active_variant_id else None
+    working = payload.content_markdown
+    if working is None:
+        working = inactive_variant["content_markdown"] if inactive_variant else article.content_markdown
+
+    original_annotations = list_article_annotations(db, article_id)
+    annotations = [dict(annotation) for annotation in original_annotations]
+    pending = [
+        annotation
+        for annotation in annotations
+        if annotation["status"] == "open" and annotation.get("variant_id") == variant_id
+    ]
+    # Resolve the initial order against the working copy in case the editor moved paragraphs.
+    pending.sort(
+        key=lambda annotation: (_resolve_annotation_span(working, annotation) or (len(working),))[0]
+    )
+    applied_count = 0
+    skipped_ids = []
+    revision_context = _annotation_revision_context(db, article, inactive_variant) if pending else {}
+    for annotation in pending:
+        span = _resolve_annotation_span(working, annotation)
+        if span is None:
+            skipped_ids.append(annotation["id"])
+            continue
+        working = await _revise_annotated_span(
+            working=working,
+            span=span,
+            annotation=annotation,
+            annotations=annotations,
+            variant_id=variant_id,
+            revision_context=revision_context,
+            comment=annotation["comment"],
+        )
+        applied_count += 1
+    if applied_count:
+        article = _persist_annotation_revisions(
+            db,
+            article_id=article_id,
+            expected_updated_at=original_updated_at,
+            original_annotations=original_annotations,
+            annotations=annotations,
+            content_markdown=working,
+            variant_id=inactive_variant["id"] if inactive_variant else active_variant_id,
+        )
+    return {
+        "article": _serialize_article(db, article),
+        "annotations": annotations,
+        "applied_count": applied_count,
+        "skipped_ids": skipped_ids,
+    }
 
 
 def _render_inline_wechat(text: str) -> str:
