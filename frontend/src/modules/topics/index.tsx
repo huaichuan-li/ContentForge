@@ -12,6 +12,7 @@ import {
   FileEdit,
   GitMerge,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -28,16 +29,21 @@ import type {
   ManualTopicPayload,
   Template,
   TopicBriefing,
+  TopicScreeningStrategy,
+  TopicStrategyState,
 } from '@/shared/types';
 import {
   createManualTopic,
+  DEFAULT_TOPIC_SCREENING_STRATEGY,
   fetchLatestDraft,
+  getTopicStrategy,
   listActiveTemplates,
   listTopics,
   mergeTopics,
   submitHeroInput,
   syncDueAndCluster,
   updateTopic,
+  updateTopicStrategy,
   type HeroSubmitMode,
   type TopicMergePayload,
   type TopicUpdatePayload,
@@ -46,8 +52,13 @@ import { ManualTopicModal } from './ManualTopicModal';
 import { MergeTopicsModal } from './MergeTopicsModal';
 import { TopicCard } from './TopicCard';
 import {
+  TopicStrategyDrawer,
+  type StrategySavingMode,
+} from './TopicStrategyDrawer';
+import {
   formatChineseToday,
   getDeskFilterOptions,
+  getPresetDisplayLabel,
   isWritableStatus,
   matchesDeskFilter,
   resolveTopicRecommendation,
@@ -96,20 +107,27 @@ export function TopicsPage() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualSubmittingMode, setManualSubmittingMode] = useState<'stay' | 'studio' | null>(null);
 
+  // Scientific strategy & funnel drawer state
+  const [strategyState, setStrategyState] = useState<TopicStrategyState | null>(null);
+  const [strategyDrawerOpen, setStrategyDrawerOpen] = useState(false);
+  const [strategySavingMode, setStrategySavingMode] = useState<StrategySavingMode>(null);
+
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [topicsRes, templatesRes, draftRes] = await Promise.all([
+      const [topicsRes, templatesRes, draftRes, strategyRes] = await Promise.all([
         listTopics({ sortBy: sortLens }),
         listActiveTemplates(),
         fetchLatestDraft(),
+        getTopicStrategy(),
       ]);
       setTopics(topicsRes.data);
       setActiveTemplates(templatesRes.data);
       setLatestDraft(draftRes.data);
-      if (topicsRes.fromMock || templatesRes.fromMock) {
+      setStrategyState(strategyRes.data);
+      if (topicsRes.fromMock || templatesRes.fromMock || strategyRes.fromMock) {
         setIsMockMode(true);
       }
     } catch (err) {
@@ -265,6 +283,13 @@ export function TopicsPage() {
       if (patch.status === 'ignored') {
         setSelectedForMerge((prev) => prev.filter((id) => id !== topicId));
       }
+      if (patch.status === 'starred' || patch.status === 'ignored') {
+        void getTopicStrategy()
+          .then((strategyRes) => setStrategyState(strategyRes.data))
+          .catch(() => {
+            // Non-blocking background refresh of implicit feedback profile.
+          });
+      }
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -341,7 +366,76 @@ export function TopicsPage() {
     navigate(`/studio?topicId=${topicId}`);
   };
 
+  const handleSaveStrategy = async (
+    patch: Partial<TopicScreeningStrategy>,
+    rerun: boolean,
+  ) => {
+    setStrategySavingMode(rerun ? 'save_and_rerun' : 'save');
+    try {
+      const saved = await updateTopicStrategy(patch);
+      if (saved.fromMock) setIsMockMode(true);
+      setStrategyState(saved.data);
+      const presetLabel = getPresetDisplayLabel(
+        saved.data.strategy.preset,
+        saved.data.presets,
+      );
+
+      if (rerun) {
+        const res = await syncDueAndCluster();
+        if (res.fromMock) setIsMockMode(true);
+        await loadAll();
+        setDeskFilter('writable');
+        setStrategyDrawerOpen(false);
+        const syncHint =
+          res.fetchedInserted > 0 ? `先同步了 ${res.fetchedInserted} 条新素材，` : '';
+        setFeedback({
+          variant: 'success',
+          title: '筛选策略已生效并完成重筛',
+          message: `已按「${presetLabel}」策略执行筛选，${syncHint}为你更新了 ${res.topics.length} 条精选选题。`,
+        });
+        return;
+      }
+
+      await loadAll();
+      setStrategyDrawerOpen(false);
+      setFeedback({
+        variant: 'success',
+        title: '选题筛选策略已保存',
+        message: `当前策略为「${presetLabel}」（回溯 ${saved.data.strategy.window_hours} 小时 · 每日最多 ${saved.data.strategy.max_daily_topics} 条），评分已按新权重刷新。`,
+      });
+    } finally {
+      setStrategySavingMode(null);
+    }
+  };
+
+  const handleResetBalancedStrategy = async () => {
+    setStrategySavingMode('reset');
+    try {
+      const saved = await updateTopicStrategy({
+        ...DEFAULT_TOPIC_SCREENING_STRATEGY,
+        focus_keywords: [...DEFAULT_TOPIC_SCREENING_STRATEGY.focus_keywords],
+        mute_keywords: [...DEFAULT_TOPIC_SCREENING_STRATEGY.mute_keywords],
+        weights: { ...DEFAULT_TOPIC_SCREENING_STRATEGY.weights },
+      });
+      if (saved.fromMock) setIsMockMode(true);
+      setStrategyState(saved.data);
+      await loadAll();
+      setFeedback({
+        variant: 'success',
+        title: '已恢复均衡日更默认策略',
+        message: '六维权重与筛选阈值已重置为「均衡日更」默认配置。',
+      });
+    } finally {
+      setStrategySavingMode(null);
+    }
+  };
+
   const filterOptions = getDeskFilterOptions();
+  const activePresetLabel = getPresetDisplayLabel(
+    strategyState?.strategy.preset,
+    strategyState?.presets,
+  );
+  const lastRun = strategyState?.last_run ?? null;
 
   return (
     <div className="space-y-8">
@@ -493,6 +587,18 @@ export function TopicsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
+              variant={strategyDrawerOpen ? 'secondary' : 'outline'}
+              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+              onClick={() => setStrategyDrawerOpen(true)}
+            >
+              <span>策略与漏斗</span>
+              <span className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-1.5 py-0.5 text-[11px] leading-none text-[#27251e]">
+                {activePresetLabel}
+              </span>
+            </Button>
+
+            <Button
+              size="sm"
               variant="outline"
               icon={<RefreshCw className="h-3.5 w-3.5" />}
               loading={syncingCluster}
@@ -512,29 +618,51 @@ export function TopicsPage() {
           </div>
         </div>
 
-        {/* 多维度推荐视角切换条 */}
-        <div className="flex flex-col gap-2 rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[12px] font-normal text-[#72706b]">
-              推荐视角
+        {/* 多维度推荐视角切换条 + 精简漏斗摘要 */}
+        <div className="space-y-2 rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-3.5 py-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[12px] font-normal text-[#72706b]">
+                推荐视角
+              </span>
+              {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
+                <PillChip
+                  key={lens.value}
+                  active={sortLens === lens.value}
+                  onClick={() => setSortLens(lens.value)}
+                  className="px-2.5 py-1 text-[12px]"
+                >
+                  {lens.label}
+                </PillChip>
+              ))}
+            </div>
+
+            <span className="text-[11px] font-normal text-[#92918b]">
+              {topSpotlightTopic
+                ? `当前首推 ${resolveTopicRecommendation(topSpotlightTopic).compositeScore} 分 · ${activeLensMeta.hint}`
+                : activeLensMeta.hint}
             </span>
-            {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
-              <PillChip
-                key={lens.value}
-                active={sortLens === lens.value}
-                onClick={() => setSortLens(lens.value)}
-                className="px-2.5 py-1 text-[12px]"
-              >
-                {lens.label}
-              </PillChip>
-            ))}
           </div>
 
-          <span className="text-[11px] font-normal text-[#92918b]">
-            {topSpotlightTopic
-              ? `当前首推 ${resolveTopicRecommendation(topSpotlightTopic).compositeScore} 分 · ${activeLensMeta.hint}`
-              : activeLensMeta.hint}
-          </span>
+          {lastRun ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e3de]/80 pt-2 text-[11px] tabular-nums text-[#72706b]">
+              <span>
+                最近漏斗（{getPresetDisplayLabel(lastRun.preset, strategyState?.presets)}）：扫描{' '}
+                <span className="font-medium text-[#27251e]">{lastRun.scanned}</span> 条 → 窗口内{' '}
+                <span className="font-medium text-[#27251e]">{lastRun.in_window}</span> → 入围精筛{' '}
+                <span className="font-medium text-[#27251e]">{lastRun.kept_for_clustering}</span> → 预聚{' '}
+                <span className="font-medium text-[#27251e]">{lastRun.pregroups_count}</span> 组 → 精选出题{' '}
+                <span className="font-medium text-[#27251e]">{lastRun.created_topics}</span> 条
+              </span>
+              <button
+                type="button"
+                onClick={() => setStrategyDrawerOpen(true)}
+                className="text-[11px] text-[#72706b] underline-offset-2 transition-colors hover:text-[#27251e] hover:underline"
+              >
+                查看明细与调参
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {/* 合并模式浮动提示条（仅开启合并模式时出现） */}
@@ -642,6 +770,16 @@ export function TopicsPage() {
         submitting={merging}
         onClose={() => setMergeModalOpen(false)}
         onConfirm={handleConfirmMerge}
+      />
+
+      <TopicStrategyDrawer
+        open={strategyDrawerOpen}
+        strategyState={strategyState}
+        loading={loading}
+        savingMode={strategySavingMode}
+        onClose={() => setStrategyDrawerOpen(false)}
+        onSave={handleSaveStrategy}
+        onResetBalanced={handleResetBalancedStrategy}
       />
     </div>
   );

@@ -18,6 +18,7 @@ import type { TopicUpdatePayload } from './api';
 import {
   extractHost,
   formatShortDateTime,
+  getPresetDisplayLabel,
   resolveTopicRecommendation,
 } from './utils';
 
@@ -45,6 +46,7 @@ export function TopicCard({
   onGoStudio,
 }: TopicCardProps) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(topic.title);
   const [draftSummary, setDraftSummary] = useState(topic.one_line_summary);
@@ -55,6 +57,8 @@ export function TopicCard({
   const isIgnored = topic.status === 'ignored';
   const sourceListCount = Math.max(topic.source_count, topic.materials.length);
   const rec = resolveTopicRecommendation(topic);
+  const signals = rec.scientificSignals;
+  const signalTags = signals.signal_tags.slice(0, 3);
 
   const handleStartEdit = () => {
     setDraftTitle(topic.title);
@@ -148,7 +152,7 @@ export function TopicCard({
             </div>
 
             <span className="text-[11px] tabular-nums text-[#92918b]">
-              综合 {rec.compositeScore} · 热度 {rec.scores.heat} · 时效 {rec.scores.timeliness} · 契合 {rec.scores.relevance} · 扎实 {rec.scores.depth}
+              综合 {rec.compositeScore} · 热度 {rec.scores.heat} · 时效 {rec.scores.timeliness} · 契合 {rec.scores.relevance} · 扎实 {rec.scores.depth} · 新颖 {rec.novelty}
             </span>
           </div>
 
@@ -222,26 +226,128 @@ export function TopicCard({
               <p className="text-[11px] font-normal leading-[1.45] text-[#92918b]">
                 推荐依据：{rec.reason}
               </p>
+
+              {signalTags.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {signalTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal leading-[1.35] text-[#72706b]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              {signals.similar_covered_title ? (
+                <p className="rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-2.5 py-1.5 text-[11px] font-normal leading-[1.45] text-[#72706b]">
+                  与近期《{signals.similar_covered_title}》略有重合，建议切入差异视角
+                </p>
+              ) : null}
             </div>
           )}
 
-          {/* 克制的原始来源展开区 */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setSourcesExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
-            >
-              <span>查看 {sourceListCount} 篇原始来源</span>
-              {sourcesExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
-            </button>
+          {/* 克制的原始来源与六维评分拆解展开区 */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setSourcesExpanded((prev) => !prev)}
+                aria-expanded={sourcesExpanded}
+                className="inline-flex items-center gap-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+              >
+                <span>查看 {sourceListCount} 篇原始来源</span>
+                {sourcesExpanded ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBreakdownExpanded((prev) => !prev)}
+                aria-expanded={breakdownExpanded}
+                className="inline-flex items-center gap-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+              >
+                <span>评分拆解</span>
+                {breakdownExpanded ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            {breakdownExpanded ? (
+              <div className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] pb-2 text-[11px] tabular-nums text-[#92918b]">
+                  <span>
+                    策略：{getPresetDisplayLabel(signals.preset)} · 半衰期 {signals.half_life_hours}h · 独立信源 {signals.independent_sources} 个
+                  </span>
+                  <span>
+                    实证密度 {signals.evidence_density}
+                    {signals.feedback_adjustment !== 0
+                      ? ` · 偏好微调 ${signals.feedback_adjustment > 0 ? '+' : ''}${signals.feedback_adjustment}`
+                      : ''}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {signals.breakdown.map((item) => {
+                    const clamped = Math.max(0, Math.min(100, Math.round(item.score)));
+                    const weightPct = Math.round(item.weight * 100);
+                    return (
+                      <div key={item.key} className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-[12px] font-medium text-[#27251e]">
+                              {item.label}
+                            </span>
+                            <span className="text-[11px] tabular-nums text-[#92918b]">
+                              权重 {weightPct}%
+                            </span>
+                          </div>
+                          <span className="text-[12px] font-medium tabular-nums text-[#27251e]">
+                            {clamped}
+                            <span className="font-normal text-[#92918b]"> / 100</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e5e3de]">
+                          <div
+                            className="h-full rounded-full bg-[#016a71] transition-all duration-300"
+                            style={{ width: `${clamped}%` }}
+                          />
+                        </div>
+                        {item.note ? (
+                          <p className="text-[11px] font-normal leading-[1.4] text-[#72706b]">
+                            {item.note}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {signals.matched_keywords.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e5e3de] pt-2">
+                    <span className="text-[11px] text-[#92918b]">命中关键词</span>
+                    {signals.matched_keywords.map((kw) => (
+                      <span
+                        key={kw}
+                        className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal text-[#72706b]"
+                      >
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {sourcesExpanded ? (
-              <div className="mt-2 divide-y divide-[#e5e3de] rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-1">
+              <div className="divide-y divide-[#e5e3de] rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] px-3 py-1">
                 {topic.materials.length > 0 ? (
                   topic.materials.map((mat, idx) => (
                     <div

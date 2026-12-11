@@ -91,6 +91,86 @@ export interface TopicDimensionScores {
   track_record: number;
 }
 
+export interface TopicDimensionBreakdownItem {
+  key: 'heat' | 'timeliness' | 'relevance' | 'depth' | 'novelty' | 'track_record';
+  label: string;
+  score: number;
+  weight: number;
+  note: string;
+}
+
+export interface TopicScientificSignals {
+  novelty: number;
+  independent_sources: number;
+  half_life_hours: number;
+  evidence_density: number;
+  feedback_adjustment: number;
+  similar_covered_title: string | null;
+  matched_keywords: string[];
+  signal_tags: string[];
+  preset: string;
+  breakdown: TopicDimensionBreakdownItem[];
+}
+
+export interface TopicScreeningWeights {
+  heat: number;
+  timeliness: number;
+  relevance: number;
+  depth: number;
+  novelty: number;
+  track_record: number;
+}
+
+export interface TopicScreeningStrategy {
+  preset: string;
+  window_hours: number;
+  max_daily_topics: number;
+  per_source_cap: number;
+  min_material_chars: number;
+  novelty_lookback_days: number;
+  focus_keywords: string[];
+  mute_keywords: string[];
+  weights: TopicScreeningWeights;
+}
+
+export interface TopicStrategyPreset {
+  id: string;
+  label: string;
+  description: string;
+  weights: TopicScreeningWeights;
+}
+
+export interface TopicFeedbackProfile {
+  positive_terms: string[];
+  negative_terms: string[];
+  starred_count: number;
+  ignored_count: number;
+}
+
+export interface TopicScreeningRunReport {
+  ran_at: string;
+  preset: string;
+  scanned: number;
+  in_window: number;
+  filtered_low_quality: number;
+  filtered_muted: number;
+  filtered_duplicate: number;
+  filtered_source_cap: number;
+  kept_for_clustering: number;
+  pregroups_count: number;
+  llm_clusters: number;
+  deduped_against_today: number;
+  created_topics: number;
+  used_fallback_window: boolean;
+}
+
+export interface TopicStrategyState {
+  strategy: TopicScreeningStrategy;
+  presets: TopicStrategyPreset[];
+  feedback_profile: TopicFeedbackProfile;
+  last_run: TopicScreeningRunReport | null;
+}
+
 export interface TopicBriefing {
   id: number;
   title: string;
@@ -108,6 +188,7 @@ export interface TopicBriefing {
   recommendation_label?: string;
   recommendation_reason?: string;
   dimension_scores?: TopicDimensionScores;
+  scientific_signals?: TopicScientificSignals;
   status: TopicStatus;
   is_manual: boolean;
   merged_from_ids: number[];
