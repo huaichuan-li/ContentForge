@@ -37,9 +37,20 @@ class LLMClient(ABC):
 
     @abstractmethod
     async def cluster_materials(
-        self, materials: list[dict[str, Any]], ip_keywords: list[str]
+        self,
+        materials: list[dict[str, Any]],
+        ip_keywords: list[str],
+        *,
+        recent_topic_titles: list[str] | None = None,
+        max_clusters: int = 5,
+        strategy_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
-        """Cluster raw materials into 3-5 writable daily topic briefings."""
+        """Cluster raw materials into up to ``max_clusters`` writable daily topic briefings.
+
+        Optional keyword-only hints: ``pregroup_id`` / ``pregroup_size`` on each material
+        (lexical pre-clusters), ``recent_topic_titles`` (already covered; avoid duplicates)
+        and ``strategy_preset`` (balanced / breaking / deep / practical).
+        """
 
     @abstractmethod
     async def extract_template(
@@ -238,6 +249,50 @@ def _infer_category(text: str) -> str:
     return TemplateCategory.QUICK_COMMENT.value
 
 
+_CLUSTER_PRESET_PREFERENCE: dict[str, tuple[str, ...]] = {
+    "breaking": (TemplateCategory.QUICK_COMMENT.value, TemplateCategory.OPINION_CLASH.value),
+    "deep": (TemplateCategory.DEEP_DIVE.value, TemplateCategory.OPINION_CLASH.value),
+    "practical": (TemplateCategory.TOOL_REVIEW.value, TemplateCategory.DEEP_DIVE.value),
+}
+
+_CLUSTER_PRESET_GUIDANCE: dict[str, str] = {
+    "balanced": "均衡日更：兼顾热度、时效、IP 契合、深度与新颖度，四类角度尽量互补。",
+    "breaking": "热点抢发：优先最新、多源共振的突发动态，标题与摘要突出时效窗口，偏向快讯速评。",
+    "deep": "深度原创：优先多源交叉印证、数据与证据充分、可深拆底层逻辑的话题，偏向深度拆解。",
+    "practical": "工具实操：优先可落地的工具、教程、实测与工作流类话题，强调可复用步骤与避坑。",
+}
+
+
+def _clamp_cluster_count(max_clusters: Any) -> int:
+    try:
+        value = int(max_clusters)
+    except (TypeError, ValueError):
+        return 5
+    return max(1, min(10, value))
+
+
+def _title_bigrams(text: str) -> set[str]:
+    lowered = re.sub(r"（聚合 \d+ 篇一线信源）", "", (text or "")).lower()
+    grams: set[str] = set(re.findall(r"[a-z0-9][a-z0-9.+#-]*", lowered))
+    for run in re.findall(r"[\u4e00-\u9fff]+", lowered):
+        grams.update(run[i : i + 2] for i in range(len(run) - 1))
+    return {gram for gram in grams if len(gram) >= 2}
+
+
+def _overlaps_recent(title: str, recent_topic_titles: list[str], threshold: float = 0.5) -> bool:
+    current = _title_bigrams(title)
+    if not current:
+        return False
+    for recent in recent_topic_titles:
+        other = _title_bigrams(str(recent))
+        if not other:
+            continue
+        shared = len(current & other)
+        if shared / min(len(current), len(other)) >= threshold:
+            return True
+    return False
+
+
 def _fill_title_formula(formula: str, topic_title: str, angle: str, idx: int) -> str:
     subject = _clean_text(topic_title, max_len=24).rstrip("。！？")
     short_angle = _clean_text(angle, max_len=18).rstrip("。！？") if angle else "普通人也能直接复用的实战解法"
@@ -287,10 +342,28 @@ class MockLLMClient(LLMClient):
     """Deterministic, realistic Chinese mock LLM adhering strictly to ContentForge constraints."""
 
     async def cluster_materials(
-        self, materials: list[dict[str, Any]], ip_keywords: list[str]
+        self,
+        materials: list[dict[str, Any]],
+        ip_keywords: list[str],
+        *,
+        recent_topic_titles: list[str] | None = None,
+        max_clusters: int = 5,
+        strategy_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
         if not materials:
             return []
+
+        cluster_cap = _clamp_cluster_count(max_clusters)
+        recent_titles = [str(t) for t in (recent_topic_titles or []) if str(t).strip()]
+
+        def material_blob(mat: dict[str, Any]) -> str:
+            return " ".join(
+                [
+                    str(mat.get("title", "")),
+                    str(mat.get("summary", "")),
+                    " ".join(str(t) for t in (mat.get("tags") or [])),
+                ]
+            )
 
         buckets: dict[str, list[dict[str, Any]]] = {
             TemplateCategory.DEEP_DIVE.value: [],
@@ -298,25 +371,24 @@ class MockLLMClient(LLMClient):
             TemplateCategory.QUICK_COMMENT.value: [],
             TemplateCategory.OPINION_CLASH.value: [],
         }
-
+        # Respect lexical pre-groups first: each pregroup is one story cluster.
+        pregroups: dict[str, list[dict[str, Any]]] = {}
         for mat in materials:
-            blob = " ".join(
-                [
-                    str(mat.get("title", "")),
-                    str(mat.get("summary", "")),
-                    " ".join(str(t) for t in (mat.get("tags") or [])),
-                ]
-            )
-            cat = _infer_category(blob)
-            buckets[cat].append(mat)
+            pregroup_id = str(mat.get("pregroup_id") or "").strip()
+            if pregroup_id:
+                pregroups.setdefault(pregroup_id, []).append(mat)
+            else:
+                buckets[_infer_category(material_blob(mat))].append(mat)
 
-        # Keep only non-empty clusters first
         grouped: list[tuple[str, list[dict[str, Any]]]] = [
-            (cat, items) for cat, items in buckets.items() if items
+            (_infer_category(" ".join(material_blob(m) for m in items)), items)
+            for items in pregroups.values()
         ]
+        # Keep only non-empty category clusters for un-grouped materials
+        grouped.extend((cat, items) for cat, items in buckets.items() if items)
 
         # If we have enough materials (>= 3) but fewer than 3 clusters, split largest bucket
-        while len(grouped) < min(3, len(materials)):
+        while len(grouped) < min(3, len(materials), cluster_cap):
             grouped.sort(key=lambda pair: len(pair[1]), reverse=True)
             top_cat, top_items = grouped[0]
             if len(top_items) < 2:
@@ -325,8 +397,29 @@ class MockLLMClient(LLMClient):
             grouped[0] = (top_cat, top_items[:mid])
             grouped.append((top_cat, top_items[mid:]))
 
-        # Cap at 5 daily briefings per PDF rule (3-5 briefings)
-        grouped = grouped[:5]
+        # Prefer a lead whose title is distinct from already-covered recent topics.
+        lead_overlap: list[bool] = []
+        for pos, (cat, items) in enumerate(grouped):
+            if not recent_titles:
+                lead_overlap.append(False)
+                continue
+            fresh = [
+                m for m in items if not _overlaps_recent(str(m.get("title", "")), recent_titles)
+            ]
+            if fresh:
+                fresh_ids = {id(m) for m in fresh}
+                grouped[pos] = (cat, fresh + [m for m in items if id(m) not in fresh_ids])
+            lead_overlap.append(not fresh)
+
+        # Order: fresh angles first, then preset-preferred categories, then original order.
+        preference = _CLUSTER_PRESET_PREFERENCE.get(str(strategy_preset or "").lower(), ())
+
+        def order_key(i: int) -> tuple[bool, int, int]:
+            cat = grouped[i][0]
+            rank = preference.index(cat) if cat in preference else len(preference)
+            return (lead_overlap[i], rank, i)
+
+        grouped = [grouped[i] for i in sorted(range(len(grouped)), key=order_key)][:cluster_cap]
 
         results: list[dict[str, Any]] = []
         kw_sample = "、".join(ip_keywords[:3]) if ip_keywords else "AI 提效"
@@ -1250,31 +1343,71 @@ class OpenAICompatibleLLMClient(LLMClient):
             return _parse_json_object(content)
 
     async def cluster_materials(
-        self, materials: list[dict[str, Any]], ip_keywords: list[str]
+        self,
+        materials: list[dict[str, Any]],
+        ip_keywords: list[str],
+        *,
+        recent_topic_titles: list[str] | None = None,
+        max_clusters: int = 5,
+        strategy_preset: str = "balanced",
     ) -> list[dict[str, Any]]:
         if not materials:
             return []
+        cluster_cap = _clamp_cluster_count(max_clusters)
+        min_clusters = min(3, cluster_cap)
+        preset = str(strategy_preset or "balanced").lower()
+        if preset not in _CLUSTER_PRESET_GUIDANCE:
+            preset = "balanced"
+        recent_titles = [
+            _clean_text(str(t), max_len=60) for t in (recent_topic_titles or []) if str(t).strip()
+        ][:30]
+        has_pregroups = any(m.get("pregroup_id") for m in materials)
+
         system_prompt = (
-            "你是 ContentForge 图文线中台的选题策划助手。请从多维度角度把输入的原始素材聚类为 4-5 条今日可写话题简报"
-            "（尽量兼顾抢时效快评、底层深度拆解、工具实测攻略与观点争鸣四类互补角度，素材较少时至少输出 3 条）。"
+            "你是 ContentForge 图文线中台的选题策划助手。请从多维度角度把输入的原始素材聚类为"
+            f"不超过 {cluster_cap} 条今日可写话题简报"
+            "（尽量兼顾抢时效快评、底层深度拆解、工具实测攻略与观点争鸣四类互补角度，"
+            f"素材较少时至少输出 {min_clusters} 条）。"
+            f"当前筛选策略：{_CLUSTER_PRESET_GUIDANCE[preset]}"
+        )
+        if has_pregroups:
+            system_prompt += (
+                "素材已按词面相似度预分组（pregroup_id / pregroup_size）：同组素材通常讲同一事件，"
+                "优先合并为同一话题，但可在明显不同角度时拆分；不同组仅在确属同一事件时才合并。"
+            )
+        if recent_titles:
+            system_prompt += (
+                "recent_topic_titles 为近期已覆盖的选题：除非有实质性新证据或新进展，"
+                "避免重复这些已覆盖话题；若确需跟进，请在标题中体现新增信息。"
+            )
+        system_prompt += (
             "严格返回 JSON 对象：{\"clusters\": [{\"title\": str, \"one_line_summary\": str, "
             "\"why_worth_writing\": str, \"material_ids\": [int], "
             "\"recommended_category\": \"quick_comment\"|\"deep_dive\"|\"tool_review\"|\"opinion_clash\", "
             "\"timeliness_score\": int}]}。只能使用输入的 material id，严禁编造不存在的素材。"
         )
-        user_payload = {
+
+        def material_payload(m: dict[str, Any]) -> dict[str, Any]:
+            item: dict[str, Any] = {
+                "id": m.get("id"),
+                "title": m.get("title"),
+                "summary": _extract_snippet(m, 160),
+                "source_name": m.get("source_name"),
+                "tags": m.get("tags", []),
+            }
+            if m.get("pregroup_id"):
+                item["pregroup_id"] = m.get("pregroup_id")
+                item["pregroup_size"] = m.get("pregroup_size", 1)
+            return item
+
+        user_payload: dict[str, Any] = {
             "ip_keywords": ip_keywords,
-            "materials": [
-                {
-                    "id": m.get("id"),
-                    "title": m.get("title"),
-                    "summary": _extract_snippet(m, 160),
-                    "source_name": m.get("source_name"),
-                    "tags": m.get("tags", []),
-                }
-                for m in materials
-            ],
+            "strategy_preset": preset,
+            "max_clusters": cluster_cap,
+            "materials": [material_payload(m) for m in materials],
         }
+        if recent_titles:
+            user_payload["recent_topic_titles"] = recent_titles
         try:
             data = await self._call_json(
                 system_prompt, json.dumps(user_payload, ensure_ascii=False)
@@ -1283,7 +1416,7 @@ class OpenAICompatibleLLMClient(LLMClient):
             if isinstance(clusters, list) and clusters:
                 valid_ids = {int(m["id"]) for m in materials if m.get("id") is not None}
                 cleaned: list[dict[str, Any]] = []
-                for item in clusters[:5]:
+                for item in clusters[:cluster_cap]:
                     m_ids = [
                         int(mid)
                         for mid in (item.get("material_ids") or [])
@@ -1310,7 +1443,13 @@ class OpenAICompatibleLLMClient(LLMClient):
         except Exception as exc:
             if self.fallback_to_mock:
                 logger.warning("OpenAI cluster_materials failed (%s); falling back to mock.", exc)
-                return await self._fallback.cluster_materials(materials, ip_keywords)
+                return await self._fallback.cluster_materials(
+                    materials,
+                    ip_keywords,
+                    recent_topic_titles=recent_topic_titles,
+                    max_clusters=cluster_cap,
+                    strategy_preset=preset,
+                )
             logger.error("LLM cluster_materials failed (model=%s): %s", self.model, exc)
             raise _translate_llm_error(
                 exc, model=self.model, base_url=self.base_url, timeout=self.timeout
