@@ -1493,7 +1493,7 @@ export function StudioPage() {
           {/* CENTER PANE: Distraction-Free Long-Form Writing / Split Preview */}
           <section
             className={[
-              'min-h-0 flex-1 flex-col bg-[#fdfbfa]',
+              'min-h-0 min-w-0 flex-1 flex-col bg-[#fdfbfa]',
               focusMode
                 ? 'flex'
                 : mobilePane === 'center'
