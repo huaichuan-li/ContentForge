@@ -97,6 +97,8 @@ ContentForge/
 ├── 图文线中台-流程与功能.pdf              # 产品业务流程与功能设计原稿
 ├── docs/
 │   └── architecture.md                 # 系统架构、数据库 Schema、REST API 与 LLM 设计说明
+├── skills/
+│   └── article-structure-deconstruct/  # 公众号文章结构拆解 Agent Skill（SKILL.md + 抓取脚本 + 4 类体裁模板参考）
 ├── .github/
 │   ├── PULL_REQUEST_TEMPLATE.md        # PR 检查清单模板
 │   ├── ISSUE_TEMPLATE/                 # 功能需求与缺陷反馈模板
@@ -277,5 +279,6 @@ npm run build
 ## 延伸文档导航
 
 - **系统架构、表结构与完整 API 契约**：[`docs/architecture.md`](./docs/architecture.md)
+- **公众号文章结构拆解 Skill**：[`skills/article-structure-deconstruct/SKILL.md`](./skills/article-structure-deconstruct/SKILL.md)
 - **Vercel 部署配置**：[`vercel.json`](./vercel.json)
 - **环境变量模板**：[`.env.example`](./.env.example)
