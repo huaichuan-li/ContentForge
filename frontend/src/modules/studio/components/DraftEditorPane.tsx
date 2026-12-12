@@ -303,7 +303,7 @@ export function DraftEditorPane({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-[#fdfbfa]">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#fdfbfa]">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-2 sm:px-6">
         <div
           role="group"
@@ -399,7 +399,7 @@ export function DraftEditorPane({
             event.preventDefault();
             void submitSelection('create');
           }}
-          className="shrink-0 space-y-2 border-b border-[#d1d1cd] bg-[#f4f1ea] px-4 py-2.5 sm:px-6"
+          className="w-full min-w-0 max-w-full shrink-0 space-y-2 overflow-hidden border-b border-[#d1d1cd] bg-[#f4f1ea] px-4 py-2.5 sm:px-6"
         >
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-[13px] font-medium text-[#27251e]" title={selection.text}>
@@ -428,7 +428,7 @@ export function DraftEditorPane({
               aria-label="标注或改写建议"
               placeholder="输入修改建议，或选择上方指令"
               readOnly={actionsDisabled}
-              className="h-8 min-w-[160px] flex-1 rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 text-[13px] text-[#27251e] placeholder:text-[#72706b] focus:border-[#016a71] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+              className="h-8 min-w-0 basis-[160px] flex-1 rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 text-[13px] text-[#27251e] placeholder:text-[#72706b] focus:border-[#016a71] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
             />
             <Button
               type="submit"
