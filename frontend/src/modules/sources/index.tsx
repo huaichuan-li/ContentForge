@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
-import { Search } from 'lucide-react';
+import { Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
 import {
   ActionMenu,
   Badge,
@@ -1167,7 +1167,7 @@ export function SourcesPage() {
                           : undefined
                     }
                   >
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-[16px] font-medium text-[#27251e]">{source.name}</h3>
@@ -1232,49 +1232,60 @@ export function SourcesPage() {
                         </div>
                       </div>
 
-                      {/* 右侧单动作 + 更多操作菜单 */}
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      {/* 常用操作直接展示，便于一眼找到启停、抓取和删除 */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={source.is_active}
+                          aria-label={`${source.name}：${source.is_active ? '已启用，点击停用' : '已停用，点击启用'}`}
+                          disabled={isToggling}
+                          onClick={() => void handleToggleSource(source)}
+                          className="inline-flex h-9 items-center gap-2 rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 text-[13px] text-[#27251e] transition-colors hover:bg-[#f2efe9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <span className={`relative h-[18px] w-8 rounded-full transition-colors ${source.is_active ? 'bg-[#016a71]' : 'bg-[#b6b5af]'}`} aria-hidden="true">
+                            <span className={`absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-transform ${source.is_active ? 'left-[2px] translate-x-[14px]' : 'left-[2px]'}`} />
+                          </span>
+                          {source.is_active ? '启用' : '停用'}
+                        </button>
                         {source.source_type === 'rss' ? (
                           <Button
-                            size="sm"
-                            variant={source.is_due || isHealthFailed ? 'primary' : 'outline'}
+                            size="md"
+                            variant="primary"
+                            icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
                             loading={isFetching}
                             disabled={!source.is_active || fetchingAll || fetchingDue}
                             onClick={() => void handleFetchSingle(source)}
                           >
-                            {isHealthFailed ? '重试' : '立即抓取'}
+                            立即抓取
                           </Button>
                         ) : (
                           <Button
-                            size="sm"
-                            variant="outline"
+                            size="md"
+                            variant="primary"
                             onClick={() => setManualModalOpen(true)}
                           >
                             手动补料
                           </Button>
                         )}
-
-                        <ActionMenu
-                          size="sm"
-                          ariaLabel={`订阅源 ${source.name} 更多操作`}
-                          items={[
-                            {
-                              label: source.is_active ? '停用订阅源' : '启用订阅源',
-                              disabled: isToggling,
-                              onClick: () => void handleToggleSource(source),
-                            },
-                            {
-                              label: '编辑订阅源',
-                              onClick: () => handleOpenEditSource(source),
-                            },
-                            {
-                              label: isDeleting ? '正在删除…' : '删除订阅源',
-                              danger: true,
-                              disabled: isDeleting,
-                              onClick: () => void handleDeleteSource(source),
-                            },
-                          ]}
-                        />
+                        <Button
+                          size="md"
+                          variant="outline"
+                          icon={<Pencil className="h-4 w-4" aria-hidden="true" />}
+                          onClick={() => handleOpenEditSource(source)}
+                        >
+                          编辑
+                        </Button>
+                        <Button
+                          size="md"
+                          variant="ghost"
+                          icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+                          className="text-[#9a3412] hover:bg-[#f7f0eb] hover:text-[#9a3412]"
+                          loading={isDeleting}
+                          onClick={() => void handleDeleteSource(source)}
+                        >
+                          删除
+                        </Button>
                       </div>
                     </div>
                   </Card>
