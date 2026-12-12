@@ -1,16 +1,6 @@
 import { useState } from 'react';
-import {
-  BookOpen,
-  ImagePlus,
-  ListTree,
-  MessageSquarePlus,
-  MessageSquareText,
-  Plus,
-  RefreshCw,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
-import { Badge, Button, PillChip, SectionLabel } from '@/shared/components/ui';
+import { X } from 'lucide-react';
+import { Badge, Button, SectionLabel, UnderlineTabs } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
   type Article,
@@ -87,6 +77,8 @@ export function StudioInspectorPane({
 }: StudioInspectorPaneProps) {
   const [altTemplateId, setAltTemplateId] = useState<string>('');
   const [microInstruction, setMicroInstruction] = useState<string>('');
+  const [templateSwitchOpen, setTemplateSwitchOpen] = useState<boolean>(false);
+  const [outlineOpen, setOutlineOpen] = useState<boolean>(false);
 
   const currentTemplateId = article?.template_id ?? selectedTemplate?.id ?? null;
   const resolvedAltTemplateId =
@@ -125,38 +117,22 @@ export function StudioInspectorPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#faf8f5]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-1">
-          <PillChip
-            active={activeTab === 'assistant'}
-            onClick={() => onTabChange('assistant')}
-            icon={<Sparkles className="h-3 w-3" />}
-            className="px-2 py-1 text-[12px]"
-          >
-            助手与结构
-          </PillChip>
-          <PillChip
-            active={activeTab === 'annotations'}
-            onClick={() => onTabChange('annotations')}
-            icon={<MessageSquareText className="h-3 w-3" />}
-            count={openAnnotationCount}
-            className="px-2 py-1 text-[12px]"
-          >
-            标注修改
-          </PillChip>
-          <PillChip
-            active={activeTab === 'images'}
-            onClick={() => onTabChange('images')}
-            icon={<ImagePlus className="h-3 w-3" />}
-            count={articleImages.length}
-            className="px-2 py-1 text-[12px]"
-          >
-            AI 配图
-          </PillChip>
-        </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#e5e3de] px-3.5">
+        <UnderlineTabs
+          size="sm"
+          value={activeTab}
+          onChange={(next) => onTabChange(next as StudioInspectorTab)}
+          items={[
+            { value: 'assistant', label: '助手' },
+            { value: 'annotations', label: '标注', count: openAnnotationCount },
+            { value: 'images', label: '配图', count: articleImages.length },
+          ]}
+        />
 
         {article ? (
-          <Badge variant="default">v{article.generation_count}</Badge>
+          <span className="text-[11px] font-normal tabular-nums text-[#92918b]">
+            v{article.generation_count}
+          </span>
         ) : (
           <span className="text-[11px] font-normal text-[#92918b]">待生成</span>
         )}
@@ -192,12 +168,9 @@ export function StudioInspectorPane({
             {selectedTemplate && (
               <div className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <BookOpen className="h-3.5 w-3.5 text-[#72706b]" />
-                    <span className="text-[12px] font-medium text-[#27251e]">
-                      当前骨架约束
-                    </span>
-                  </div>
+                  <span className="text-[12px] font-medium text-[#27251e]">
+                    当前骨架约束
+                  </span>
                   <Badge variant="default">
                     {TEMPLATE_CATEGORY_LABELS[selectedTemplate.category]}
                   </Badge>
@@ -257,15 +230,19 @@ export function StudioInspectorPane({
             {/* 1. AI Micro-Loop Rewrite */}
             <section className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <MessageSquarePlus className="h-3.5 w-3.5 text-[#72706b]" />
-                  <h3 className="text-[13px] font-medium text-[#27251e]">
-                    AI 改写与换骨架
-                  </h3>
-                </div>
-                <span className="text-[11px] font-normal text-[#92918b]">
-                  微循环
-                </span>
+                <h3 className="text-[13px] font-medium text-[#27251e]">
+                  AI 改写
+                </h3>
+                {activeTemplates.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={templateSwitchOpen}
+                    onClick={() => setTemplateSwitchOpen((prev) => !prev)}
+                    className="text-[11px] font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
+                  >
+                    {templateSwitchOpen ? '收起换模板' : '换模板重写'}
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -291,7 +268,7 @@ export function StudioInspectorPane({
               </div>
 
               <div className="space-y-1.5 border-t border-[#e5e3de] pt-3">
-                <SectionLabel>个人核心观点（随文章保存）</SectionLabel>
+                <SectionLabel>个人观点（随稿保存）</SectionLabel>
                 <input
                   type="text"
                   value={personalViewpoint}
@@ -302,7 +279,7 @@ export function StudioInspectorPane({
                 />
               </div>
 
-              {activeTemplates.length > 0 && (
+              {templateSwitchOpen && activeTemplates.length > 0 && (
                 <div className="space-y-2 border-t border-[#e5e3de] pt-3">
                   <SectionLabel>换个结构模板重写</SectionLabel>
                   <select
@@ -324,11 +301,10 @@ export function StudioInspectorPane({
                     size="sm"
                     loading={isRegenerating}
                     disabled={actionsDisabled}
-                    icon={<RefreshCw className="h-3.5 w-3.5" />}
                     onClick={handleConfirmSwitchTemplate}
                     className="w-full"
                   >
-                    换模板重写
+                    确认换模板重写
                   </Button>
                 </div>
               )}
@@ -379,55 +355,58 @@ export function StudioInspectorPane({
             {/* 3. Editable Outline */}
             <section className="space-y-2 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <ListTree className="h-3.5 w-3.5 text-[#72706b]" />
-                  <h3 className="text-[13px] font-medium text-[#27251e]">
-                    文章大纲
-                  </h3>
-                </div>
-                <span className="text-[11px] font-normal text-[#92918b]">
-                  {draftOutline.length} 段
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {draftOutline.map((item, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5">
-                    <span className="w-4 shrink-0 text-right font-mono text-[11px] font-normal text-[#92918b]">
-                      {idx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={item}
-                      readOnly={actionsDisabled}
-                      onChange={(e) =>
-                        handleOutlineItemChange(idx, e.target.value)
-                      }
-                      aria-label={`大纲第 ${idx + 1} 段`}
-                      className="min-w-0 flex-1 rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5]/70 px-2.5 py-1 text-[12px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
-                    />
-                    <button
-                      type="button"
-                      disabled={actionsDisabled}
-                      onClick={() => handleRemoveOutlineItem(idx)}
-                      aria-label="删除该大纲条目"
-                      className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#f7f0eb] hover:text-[#9a3412]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-
+                <h3 className="text-[13px] font-medium text-[#27251e]">
+                  文章大纲（{draftOutline.length} 段）
+                </h3>
                 <button
                   type="button"
-                  disabled={actionsDisabled}
-                  onClick={handleAddOutlineItem}
-                  className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] font-normal text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
+                  aria-expanded={outlineOpen}
+                  onClick={() => setOutlineOpen((prev) => !prev)}
+                  className="text-[11px] font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
                 >
-                  <Plus className="h-3 w-3" />
-                  补充大纲节点
+                  {outlineOpen ? '收起' : '展开编辑'}
                 </button>
               </div>
+
+              {outlineOpen && (
+                <div className="space-y-2 pt-1">
+                  {draftOutline.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <span className="w-4 shrink-0 text-right font-mono text-[11px] font-normal text-[#92918b]">
+                        {idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={item}
+                        readOnly={actionsDisabled}
+                        onChange={(e) =>
+                          handleOutlineItemChange(idx, e.target.value)
+                        }
+                        aria-label={`大纲第 ${idx + 1} 段`}
+                        className="min-w-0 flex-1 rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5]/70 px-2.5 py-1 text-[12px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:bg-[#fdfbfa] focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
+                      />
+                      <button
+                        type="button"
+                        disabled={actionsDisabled}
+                        onClick={() => handleRemoveOutlineItem(idx)}
+                        aria-label="删除该大纲条目"
+                        className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#f7f0eb] hover:text-[#9a3412]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    onClick={handleAddOutlineItem}
+                    className="rounded-[6px] px-1.5 py-1 text-[12px] font-normal text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
+                  >
+                    + 补充大纲节点
+                  </button>
+                </div>
+              )}
             </section>
           </>
         )}

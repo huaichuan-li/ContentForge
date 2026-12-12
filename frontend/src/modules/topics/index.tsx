@@ -10,21 +10,12 @@ import {
 } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowRight,
-  FileEdit,
-  GitMerge,
-  RefreshCw,
-  SlidersHorizontal,
-  Sparkles,
-  X,
-} from 'lucide-react';
-import {
+  ActionMenu,
   Button,
   Card,
   EmptyState,
   NoticeBanner,
-  PillChip,
-  SectionLabel,
+  UnderlineTabs,
 } from '@/shared/components/ui';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import type {
@@ -61,7 +52,6 @@ import {
   getPresetDisplayLabel,
   isWritableStatus,
   matchesDeskFilter,
-  resolveTopicRecommendation,
   sortTopicsByLens,
   TOPIC_RECOMMENDATION_LENSES,
   type TopicDeskFilter,
@@ -217,18 +207,6 @@ export function TopicsPage() {
     );
     return writableCandidates[0]?.id ?? null;
   }, [topics, sortLens]);
-
-  const activeLensMeta = useMemo(
-    () =>
-      TOPIC_RECOMMENDATION_LENSES.find((lens) => lens.value === sortLens) ??
-      TOPIC_RECOMMENDATION_LENSES[0],
-    [sortLens],
-  );
-
-  const topSpotlightTopic = useMemo(() => {
-    if (!topRecommendedId) return null;
-    return topics.find((t) => t.id === topRecommendedId) ?? null;
-  }, [topics, topRecommendedId]);
 
   const selectedTopicPair = useMemo<[TopicBriefing, TopicBriefing] | null>(() => {
     if (selectedForMerge.length !== 2) return null;
@@ -482,22 +460,21 @@ export function TopicsPage() {
     strategyState?.strategy.preset,
     strategyState?.presets,
   );
-  const lastRun = strategyState?.last_run ?? null;
 
   return (
     <div className="space-y-8">
       {/* 顶部安静的书桌问候与 Hero 快捷输入区 */}
-      <section className="mx-auto max-w-[760px] space-y-5 pt-2">
-        <div className="space-y-1.5 text-center">
+      <section className="mx-auto max-w-[760px] space-y-4 pt-2">
+        <div className="space-y-1 text-center">
           <h1 className="text-[22px] font-medium leading-[1.35] text-[#27251e]">
             今天写点什么？
           </h1>
-          <p className="text-[14px] font-normal leading-[1.5] text-[#72706b]">
-            {formatChineseToday()} · 已为你整理今日精选选题，点选一张即可进入写作台，或在下方随手贴入灵感与链接。
+          <p className="text-[13px] font-normal leading-[1.5] text-[#92918b]">
+            {formatChineseToday()}
           </p>
         </div>
 
-        {/* Hero 快捷输入盒（Perplexity 风格中心焦点） */}
+        {/* Hero 快捷输入盒 */}
         <div className="cf-hero-glow rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] p-4 shadow-subtle transition-all">
           <textarea
             ref={textareaRef}
@@ -506,26 +483,41 @@ export function TopicsPage() {
             disabled={submittingHero}
             onChange={(e) => setHeroText(e.target.value)}
             onKeyDown={handleHeroKeyDown}
-            placeholder="粘贴网页链接、突发热点，或直接写下一句今天想聊的想法…"
+            placeholder="粘贴网页链接、突发热点，或写下一句今天想聊的想法…"
             className="w-full resize-none bg-transparent text-[16px] font-normal leading-[1.5] text-[#27251e] placeholder:text-[#72706b] focus:outline-none disabled:opacity-60"
           />
 
-          <div className="mt-3 flex flex-col gap-3 border-t border-[#e5e3de] pt-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <PillChip
-                active={heroMode === 'studio'}
-                onClick={() => setHeroMode('studio')}
-                className="px-3 py-1 text-[12px]"
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e5e3de] pt-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                role="group"
+                aria-label="提交方式"
+                className="inline-flex items-center gap-3 text-[12px]"
               >
-                直接建题去写稿
-              </PillChip>
-              <PillChip
-                active={heroMode === 'pool'}
-                onClick={() => setHeroMode('pool')}
-                className="px-3 py-1 text-[12px]"
-              >
-                仅存素材库
-              </PillChip>
+                <button
+                  type="button"
+                  onClick={() => setHeroMode('studio')}
+                  className={
+                    heroMode === 'studio'
+                      ? 'font-medium text-[#27251e]'
+                      : 'text-[#72706b] hover:text-[#27251e]'
+                  }
+                >
+                  去写稿
+                </button>
+                <span className="text-[#d1d1cd]">/</span>
+                <button
+                  type="button"
+                  onClick={() => setHeroMode('pool')}
+                  className={
+                    heroMode === 'pool'
+                      ? 'font-medium text-[#27251e]'
+                      : 'text-[#72706b] hover:text-[#27251e]'
+                  }
+                >
+                  存素材
+                </button>
+              </div>
 
               {heroMode === 'studio' ? (
                 <select
@@ -534,7 +526,7 @@ export function TopicsPage() {
                   onChange={(e) => setHeroTemplateId(e.target.value)}
                   className="max-w-[180px] truncate rounded-[6px] border border-[#d1d1cd] bg-transparent px-2 py-1 text-[12px] text-[#72706b] focus:border-[#016a71] focus:text-[#27251e] focus:outline-none"
                 >
-                  <option value="">AI 自动推荐模板</option>
+                  <option value="">自动匹配模板</option>
                   {activeTemplates.map((tpl) => (
                     <option key={tpl.id} value={String(tpl.id)}>
                       {tpl.name}
@@ -542,7 +534,9 @@ export function TopicsPage() {
                   ))}
                 </select>
               ) : null}
+            </div>
 
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setManualModalOpen(true)}
@@ -550,12 +544,6 @@ export function TopicsPage() {
               >
                 详细录入
               </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-3">
-              <span className="hidden text-[11px] text-[#92918b] sm:inline">
-                Enter 提交 · Shift+Enter 换行
-              </span>
               <Button
                 size="sm"
                 variant="primary"
@@ -563,8 +551,7 @@ export function TopicsPage() {
                 disabled={!heroText.trim()}
                 onClick={() => void handleHeroSubmit()}
               >
-                <span>{heroMode === 'studio' ? '开始写稿' : '存入素材'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                {heroMode === 'studio' ? '开始写稿' : '存入素材'}
               </Button>
             </div>
           </div>
@@ -577,9 +564,7 @@ export function TopicsPage() {
               to={`/studio?articleId=${latestDraft.id}`}
               className="inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[13px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
             >
-              <FileEdit className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
-              <span className="truncate">继续上次草稿：《{latestDraft.title}》</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">继续草稿：《{latestDraft.title}》 →</span>
             </Link>
           </div>
         ) : null}
@@ -595,10 +580,9 @@ export function TopicsPage() {
             feedback.linkToSources ? (
               <Link
                 to="/sources"
-                className="inline-flex items-center gap-1 rounded-[6px] border border-[#d1d1cd] px-2.5 py-1 text-[12px] text-[#27251e] hover:bg-[#f2efe9]"
+                className="inline-flex items-center rounded-[6px] border border-[#d1d1cd] px-2.5 py-1 text-[12px] text-[#27251e] hover:bg-[#f2efe9]"
               >
-                前往素材池
-                <ArrowRight className="h-3 w-3" />
+                前往素材池 →
               </Link>
             ) : undefined
           }
@@ -613,103 +597,63 @@ export function TopicsPage() {
         </p>
       ) : null}
 
-      {/* 今日推荐选题区：筛选条 + 2 列柔纸建议卡片 */}
+      {/* 今日推荐选题区：单行分类标签 + 排序选择 + 更多操作 */}
       <section className="space-y-4">
-        <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <SectionLabel className="mr-1">今日可写选题</SectionLabel>
-            {filterOptions.map((opt) => (
-              <PillChip
-                key={opt.value}
-                active={deskFilter === opt.value}
-                count={filterCounts[opt.value]}
-                onClick={() => setDeskFilter(opt.value)}
-                className="px-3 py-1 text-[13px]"
-              >
-                {opt.label}
-              </PillChip>
-            ))}
-          </div>
+        <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-2 sm:flex-row sm:items-end sm:justify-between">
+          <UnderlineTabs
+            size="sm"
+            value={deskFilter}
+            onChange={(next) => setDeskFilter(next as TopicDeskFilter)}
+            items={filterOptions.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+              count: filterCounts[opt.value],
+            }))}
+          />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant={strategyDrawerOpen ? 'secondary' : 'outline'}
-              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-              onClick={() => setStrategyDrawerOpen(true)}
+          <div className="flex flex-wrap items-center gap-2 pb-1">
+            <select
+              aria-label="排序视角"
+              value={sortLens}
+              onChange={(e) => setSortLens(e.target.value as TopicRecommendationSort)}
+              className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
             >
-              <span>策略与漏斗</span>
-              <span className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-1.5 py-0.5 text-[11px] leading-none text-[#27251e]">
-                {activePresetLabel}
-              </span>
-            </Button>
+              {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
+                <option key={lens.value} value={lens.value}>
+                  视角：{lens.label}
+                </option>
+              ))}
+            </select>
 
             <Button
               size="sm"
               variant="outline"
-              icon={<RefreshCw className="h-3.5 w-3.5" />}
               loading={syncingCluster}
               onClick={() => void handleSyncAndCluster()}
             >
-              同步并更新选题
+              更新选题
             </Button>
 
-            <Button
+            <ActionMenu
               size="sm"
-              variant={mergeMode ? 'secondary' : 'outline'}
-              icon={<GitMerge className="h-3.5 w-3.5" />}
-              onClick={handleToggleMergeMode}
-            >
-              {mergeMode ? '退出合并' : '合并选题'}
-            </Button>
+              ariaLabel="选题更多操作"
+              items={[
+                {
+                  label: '筛选策略与漏斗',
+                  hint: activePresetLabel,
+                  onClick: () => setStrategyDrawerOpen(true),
+                },
+                {
+                  label: mergeMode ? '退出合并模式' : '合并多条选题',
+                  onClick: handleToggleMergeMode,
+                },
+                {
+                  label: '详细录入选题',
+                  onClick: () => setManualModalOpen(true),
+                },
+              ]}
+            />
           </div>
-        </div>
-
-        {/* 多维度推荐视角切换条 + 精简漏斗摘要 */}
-        <div className="space-y-2 rounded-[12px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-3.5 py-2.5">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[12px] font-normal text-[#72706b]">
-                推荐视角
-              </span>
-              {TOPIC_RECOMMENDATION_LENSES.map((lens) => (
-                <PillChip
-                  key={lens.value}
-                  active={sortLens === lens.value}
-                  onClick={() => setSortLens(lens.value)}
-                  className="px-2.5 py-1 text-[12px]"
-                >
-                  {lens.label}
-                </PillChip>
-              ))}
-            </div>
-
-            <span className="text-[11px] font-normal text-[#92918b]">
-              {topSpotlightTopic
-                ? `当前首推 ${resolveTopicRecommendation(topSpotlightTopic).compositeScore} 分 · ${activeLensMeta.hint}`
-                : activeLensMeta.hint}
-            </span>
-          </div>
-
-          {lastRun ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e3de]/80 pt-2 text-[11px] tabular-nums text-[#72706b]">
-              <span>
-                最近漏斗（{getPresetDisplayLabel(lastRun.preset, strategyState?.presets)}）：扫描{' '}
-                <span className="font-medium text-[#27251e]">{lastRun.scanned}</span> 条 → 窗口内{' '}
-                <span className="font-medium text-[#27251e]">{lastRun.in_window}</span> → 入围精筛{' '}
-                <span className="font-medium text-[#27251e]">{lastRun.kept_for_clustering}</span> → 预聚{' '}
-                <span className="font-medium text-[#27251e]">{lastRun.pregroups_count}</span> 组 → 精选出题{' '}
-                <span className="font-medium text-[#27251e]">{lastRun.created_topics}</span> 条
-              </span>
-              <button
-                type="button"
-                onClick={() => setStrategyDrawerOpen(true)}
-                className="text-[11px] text-[#72706b] underline-offset-2 transition-colors hover:text-[#27251e] hover:underline"
-              >
-                查看明细与调参
-              </button>
-            </div>
-          ) : null}
         </div>
 
         {/* 合并模式浮动提示条（仅开启合并模式时出现） */}
@@ -725,16 +669,21 @@ export function TopicsPage() {
                   <Button
                     size="xs"
                     variant="ghost"
-                    icon={<X className="h-3.5 w-3.5" />}
                     onClick={() => setSelectedForMerge([])}
                   >
                     清空选择
                   </Button>
                 ) : null}
                 <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={handleToggleMergeMode}
+                >
+                  退出
+                </Button>
+                <Button
                   size="sm"
                   variant="primary"
-                  icon={<GitMerge className="h-3.5 w-3.5" />}
                   disabled={selectedForMerge.length !== 2}
                   onClick={() => setMergeModalOpen(true)}
                 >
@@ -754,22 +703,20 @@ export function TopicsPage() {
           </Card>
         ) : filteredTopics.length === 0 ? (
           <EmptyState
-            icon={<Sparkles className="h-5 w-5" />}
             title={deskFilter === 'writable' ? '今日还没有待写选题' : '当前分类下暂无选题'}
             description={
               deskFilter === 'writable'
-                ? '你可以点击「同步并更新选题」从最新素材中生成建议，或直接在上方输入框粘贴链接与灵感开写。'
+                ? '你可以点击「更新选题」从最新素材中生成建议，或直接在上方输入框粘贴链接与灵感开写。'
                 : '可以切回「今日可写」或「全部」查看其他选题。'
             }
             action={
               deskFilter === 'writable' ? (
                 <Button
                   variant="primary"
-                  icon={<RefreshCw className="h-4 w-4" />}
                   loading={syncingCluster}
                   onClick={() => void handleSyncAndCluster()}
                 >
-                  同步并更新选题
+                  更新选题
                 </Button>
               ) : (
                 <Button variant="outline" onClick={() => setDeskFilter('all')}>

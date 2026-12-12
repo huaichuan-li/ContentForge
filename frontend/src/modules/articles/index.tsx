@@ -9,21 +9,13 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
-  CheckCircle2,
-  ClipboardCheck,
-  ExternalLink,
-  FileText,
-  Layers,
-  ListChecks,
   Loader2,
   Minus,
-  Pencil,
   Plus,
-  Sparkles,
-  Target,
   X,
 } from 'lucide-react';
 import {
+  ActionMenu,
   Badge,
   Button,
   Card,
@@ -31,6 +23,7 @@ import {
   NoticeBanner,
   PageHeader,
   PillChip,
+  UnderlineTabs,
 } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
@@ -445,26 +438,13 @@ export function ArticlesPage() {
               aria-expanded={targetPopoverOpen}
               aria-haspopup="dialog"
               title="点击自定义每周发布目标"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 focus-visible:ring-offset-1 focus-visible:ring-offset-[#faf8f5] ${
+              className={`inline-flex items-center rounded-full border px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 focus-visible:ring-offset-1 focus-visible:ring-offset-[#faf8f5] ${
                 targetReached
                   ? 'border-[#27251e] bg-[#27251e] text-[#faf8f5] hover:bg-[#27251e]/90'
                   : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:border-[#27251e]/40 hover:bg-[#f4f1ea]/60'
               }`}
             >
-              {targetReached ? (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              ) : (
-                <Target className="h-3.5 w-3.5 text-[#72706b]" />
-              )}
-              <span>
-                本周已发 {meta.published_count} / {meta.weekly_target} 篇
-              </span>
-              <Pencil
-                className={`h-3 w-3 ${
-                  targetReached ? 'text-[#faf8f5]/80' : 'text-[#92918b]'
-                }`}
-                aria-hidden="true"
-              />
+              本周已发 {meta.published_count} / {meta.weekly_target} 篇
             </button>
 
             {targetPopoverOpen && (
@@ -606,35 +586,26 @@ export function ArticlesPage() {
         </NoticeBanner>
       )}
 
-      {/* PillChip View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <PillChip
-            active={activeTab === 'list'}
-            onClick={() => setActiveTab('list')}
-            icon={<ListChecks className="h-3.5 w-3.5" />}
-            count={meta.total}
-          >
-            全部稿件
-          </PillChip>
-          <PillChip
-            active={activeTab === 'weekly'}
-            onClick={() => setActiveTab('weekly')}
-            icon={<Layers className="h-3.5 w-3.5" />}
-            count={meta.published_count}
-          >
-            周度复盘
-          </PillChip>
-        </div>
+      {/* Underline View Switcher */}
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#e5e3de]">
+        <UnderlineTabs
+          value={activeTab}
+          onChange={(next) => setActiveTab(next as ViewTab)}
+          items={[
+            { value: 'list', label: '全部稿件', count: meta.total },
+            { value: 'weekly', label: '周度复盘', count: meta.published_count },
+          ]}
+        />
 
-        <Button
-          variant="outline"
-          size="sm"
-          icon={<FileText className="h-3.5 w-3.5" />}
-          onClick={() => navigate('/studio')}
-        >
-          去写作工作台
-        </Button>
+        <div className="pb-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/studio')}
+          >
+            去写稿
+          </Button>
+        </div>
       </div>
 
       {/* Tab 1: 全部稿件 */}
@@ -642,40 +613,40 @@ export function ArticlesPage() {
         <div className="space-y-4">
           {/* Clean Filter Strip */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {STATUS_FILTER_TABS.map((tab) => (
-                <PillChip
-                  key={tab.value || 'all'}
-                  active={statusFilter === tab.value}
-                  onClick={() => setStatusFilter(tab.value)}
-                  className="px-3 py-1 text-[13px]"
-                >
-                  {tab.label}
-                </PillChip>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              {STATUS_FILTER_TABS.map((tab) => {
+                const active = statusFilter === tab.value;
+                return (
+                  <button
+                    key={tab.value || 'all'}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.value)}
+                    className={`text-[13px] transition-colors ${
+                      active
+                        ? 'font-medium text-[#27251e]'
+                        : 'font-normal text-[#72706b] hover:text-[#27251e]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="articles-template-filter"
-                className="shrink-0 text-[12px] font-normal text-[#72706b]"
-              >
-                模板
-              </label>
-              <select
-                id="articles-template-filter"
-                value={templateFilter}
-                onChange={(e) => setTemplateFilter(e.target.value)}
-                className="rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] px-3 py-1.5 text-[13px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none focus:ring-2 focus:ring-[#016a71]/15"
-              >
-                <option value="">全部模板</option>
-                {templates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              id="articles-template-filter"
+              aria-label="按模板筛选稿件"
+              value={templateFilter}
+              onChange={(e) => setTemplateFilter(e.target.value)}
+              className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
+            >
+              <option value="">全部模板</option>
+              {templates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  【{TEMPLATE_CATEGORY_LABELS[tpl.category]}】{tpl.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Serene Soft Paper Editorial List */}
@@ -686,7 +657,6 @@ export function ArticlesPage() {
             </div>
           ) : articles.length === 0 ? (
             <EmptyState
-              icon={<FileText className="h-5 w-5 text-[#72706b]" />}
               title="当前筛选条件下暂无稿件"
               description="可以清空状态或模板筛选，或前往「今日选题 / 写作工作台」起草新稿。"
               action={
@@ -703,20 +673,18 @@ export function ArticlesPage() {
               }
             />
           ) : (
-            <Card padding="none" className="overflow-hidden">
+            <Card padding="none">
               <div className="divide-y divide-[#e5e3de]">
                 {articles.map((article) => {
                   const isPublished = article.status === 'published';
-                  const isGoodPublished =
-                    isPublished && article.self_rating === 'good';
 
                   return (
                     <article
                       key={article.id}
-                      className="flex flex-col gap-4 px-5 py-4 transition-colors hover:bg-[#f4f1ea]/45 lg:flex-row lg:items-start lg:justify-between"
+                      className="flex flex-col gap-3 px-5 py-4 transition-colors first:rounded-t-[16px] last:rounded-b-[16px] hover:bg-[#f4f1ea]/45 sm:flex-row sm:items-start sm:justify-between"
                     >
                       {/* Main editorial info */}
-                      <div className="min-w-0 flex-1 space-y-2">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         {/* Status + Self-rating + Version + Timestamp */}
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge
@@ -729,8 +697,7 @@ export function ArticlesPage() {
                           {renderSelfRatingBadge(article.self_rating)}
 
                           <span className="text-[12px] font-normal text-[#92918b] tabular-nums">
-                            v{article.generation_count} · 更新于{' '}
-                            {formatUpdatedAt(article.updated_at)}
+                            v{article.generation_count} · {formatUpdatedAt(article.updated_at)}
                           </span>
                         </div>
 
@@ -751,7 +718,7 @@ export function ArticlesPage() {
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] font-normal text-[#72706b]">
                           {article.topic_title && (
                             <span className="max-w-md truncate">
-                              话题：{article.topic_title}
+                              {article.topic_title}
                             </span>
                           )}
 
@@ -761,7 +728,7 @@ export function ArticlesPage() {
 
                           {article.template_name && (
                             <span>
-                              模板：{article.template_name}
+                              {article.template_name}
                               {article.template_category
                                 ? `（${TEMPLATE_CATEGORY_LABELS[article.template_category]}）`
                                 : ''}
@@ -775,9 +742,8 @@ export function ArticlesPage() {
                                 href={article.publish_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
+                                className="text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#016a71] hover:decoration-[#016a71]"
                               >
-                                <ExternalLink className="h-3.5 w-3.5" />
                                 公众号原文
                               </a>
                             </>
@@ -799,43 +765,42 @@ export function ArticlesPage() {
                         )}
                       </div>
 
-                      {/* Right actions */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-col lg:items-end">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            icon={<Pencil className="h-3 w-3" />}
-                            onClick={() =>
-                              navigate(`/studio?articleId=${article.id}`)
-                            }
-                          >
-                            继续编辑
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            icon={<ClipboardCheck className="h-3 w-3" />}
-                            onClick={() => setEditingArticle(article)}
-                          >
-                            发布与复盘
-                          </Button>
-                        </div>
+                      {/* Right actions: 1 primary CTA + overflow menu */}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() =>
+                            isPublished
+                              ? setEditingArticle(article)
+                              : navigate(`/studio?articleId=${article.id}`)
+                          }
+                        >
+                          {isPublished ? '发布与复盘' : '继续编辑'}
+                        </Button>
 
-                        {isPublished && (
-                          <Button
-                            variant={isGoodPublished ? 'primary' : 'outline'}
-                            size="xs"
-                            icon={<Sparkles className="h-3 w-3" />}
-                            onClick={() =>
-                              navigate(
-                                `/templates?extractFromArticleId=${article.id}`,
-                              )
-                            }
-                          >
-                            送回提炼模板
-                          </Button>
-                        )}
+                        <ActionMenu
+                          size="xs"
+                          ariaLabel={`稿件 ${article.title} 更多操作`}
+                          items={[
+                            {
+                              label: '继续编辑',
+                              onClick: () => navigate(`/studio?articleId=${article.id}`),
+                            },
+                            {
+                              label: '发布与复盘',
+                              onClick: () => setEditingArticle(article),
+                            },
+                            {
+                              label: '送回提炼模板',
+                              hidden: !isPublished,
+                              onClick: () =>
+                                navigate(
+                                  `/templates?extractFromArticleId=${article.id}`,
+                                ),
+                            },
+                          ]}
+                        />
                       </div>
                     </article>
                   );

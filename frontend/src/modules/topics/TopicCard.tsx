@@ -1,17 +1,6 @@
 import { useState } from 'react';
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  EyeOff,
-  Pencil,
-  RotateCcw,
-  Star,
-  X,
-} from 'lucide-react';
-import { Badge, Button, Card } from '@/shared/components/ui';
+import { Star } from 'lucide-react';
+import { ActionMenu, Badge, Button, Card } from '@/shared/components/ui';
 import type { TopicBriefing, TopicStatus } from '@/shared/types';
 import { TOPIC_STATUS_LABELS } from '@/shared/types';
 import type { TopicUpdatePayload } from './api';
@@ -127,13 +116,9 @@ export function TopicCard({
               ) : null}
 
               {isTopRecommended ? (
-                <Badge variant="teal">综合推荐 · {rec.label}</Badge>
-              ) : (
-                <Badge variant="default">{rec.label}</Badge>
-              )}
-
-              {topic.is_manual ? (
-                <Badge variant="teal">插队</Badge>
+                <Badge variant="teal">首选</Badge>
+              ) : topic.is_manual ? (
+                <Badge variant="teal">手动</Badge>
               ) : topic.status !== 'pending' ? (
                 <Badge variant="default">{TOPIC_STATUS_LABELS[topic.status]}</Badge>
               ) : null}
@@ -151,12 +136,17 @@ export function TopicCard({
               ) : null}
             </div>
 
-            <span className="text-[11px] tabular-nums text-[#92918b]">
-              综合 {rec.compositeScore} · 热度 {rec.scores.heat} · 时效 {rec.scores.timeliness} · 契合 {rec.scores.relevance} · 扎实 {rec.scores.depth} · 新颖 {rec.novelty}
-            </span>
+            <button
+              type="button"
+              onClick={() => setBreakdownExpanded((prev) => !prev)}
+              title="查看 6 维评分详情"
+              className="text-[12px] font-medium tabular-nums text-[#72706b] transition-colors hover:text-[#27251e]"
+            >
+              {rec.compositeScore} 分
+            </button>
           </div>
 
-          {/* 标题、摘要与为什么值得写（或轻编辑态） */}
+          {/* 标题、摘要与核心切入点（或轻编辑态） */}
           {editing ? (
             <div className="space-y-2.5 rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] p-3">
               <div className="flex items-center justify-between">
@@ -165,7 +155,6 @@ export function TopicCard({
                   <Button
                     size="xs"
                     variant="ghost"
-                    icon={<X className="h-3.5 w-3.5" />}
                     onClick={() => setEditing(false)}
                     disabled={savingInline}
                   >
@@ -174,7 +163,6 @@ export function TopicCard({
                   <Button
                     size="xs"
                     variant="primary"
-                    icon={<Check className="h-3.5 w-3.5" />}
                     loading={savingInline}
                     onClick={() => void handleSaveInline()}
                   >
@@ -208,90 +196,78 @@ export function TopicCard({
               />
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <h3 className="text-[16px] font-medium leading-[1.4] text-[#27251e]">
                 {topic.title}
               </h3>
 
-              <p className="text-[14px] font-normal leading-[1.5] text-[#72706b] line-clamp-2">
+              <p className="line-clamp-2 text-[14px] font-normal leading-[1.5] text-[#72706b]">
                 {topic.one_line_summary}
               </p>
 
               {topic.why_worth_writing ? (
-                <p className="border-l-2 border-[#d1d1cd] pl-2.5 text-[13px] leading-[1.45] text-[#72706b]">
-                  为什么值得写：{topic.why_worth_writing}
+                <p className="line-clamp-1 text-[12px] leading-[1.45] text-[#92918b]">
+                  {topic.why_worth_writing}
                 </p>
               ) : null}
 
-              <p className="text-[11px] font-normal leading-[1.45] text-[#92918b]">
-                推荐依据：{rec.reason}
-              </p>
-
-              {signalTags.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {signalTags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] font-normal leading-[1.35] text-[#72706b]"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-
               {signals.similar_covered_title ? (
-                <p className="rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea]/75 px-2.5 py-1.5 text-[11px] font-normal leading-[1.45] text-[#72706b]">
-                  与近期《{signals.similar_covered_title}》略有重合，建议切入差异视角
+                <p className="text-[11px] font-normal leading-[1.45] text-[#92918b]">
+                  与近期《{signals.similar_covered_title}》略有重合，建议差异切入
                 </p>
               ) : null}
             </div>
           )}
 
-          {/* 克制的原始来源与六维评分拆解展开区 */}
+          {/* 原始来源与评分详情按需展开区 */}
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#72706b]">
               <button
                 type="button"
                 onClick={() => setSourcesExpanded((prev) => !prev)}
                 aria-expanded={sourcesExpanded}
-                className="inline-flex items-center gap-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+                className="transition-colors hover:text-[#27251e]"
               >
-                <span>查看 {sourceListCount} 篇原始来源</span>
-                {sourcesExpanded ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
+                {sourcesExpanded ? '收起来源' : `来源 (${sourceListCount})`}
               </button>
-
+              <span className="text-[#d1d1cd]">·</span>
               <button
                 type="button"
                 onClick={() => setBreakdownExpanded((prev) => !prev)}
                 aria-expanded={breakdownExpanded}
-                className="inline-flex items-center gap-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+                className="transition-colors hover:text-[#27251e]"
               >
-                <span>评分拆解</span>
-                {breakdownExpanded ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
+                {breakdownExpanded ? '收起评分' : '评分详情'}
               </button>
             </div>
 
             {breakdownExpanded ? (
               <div className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] pb-2 text-[11px] tabular-nums text-[#92918b]">
-                  <span>
-                    策略：{getPresetDisplayLabel(signals.preset)} · 半衰期 {signals.half_life_hours}h · 独立信源 {signals.independent_sources} 个
-                  </span>
-                  <span>
-                    实证密度 {signals.evidence_density}
-                    {signals.feedback_adjustment !== 0
-                      ? ` · 偏好微调 ${signals.feedback_adjustment > 0 ? '+' : ''}${signals.feedback_adjustment}`
-                      : ''}
-                  </span>
+                <div className="space-y-1 border-b border-[#e5e3de] pb-2 text-[11px] text-[#72706b]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums text-[#92918b]">
+                    <span>
+                      {rec.label} · 策略：{getPresetDisplayLabel(signals.preset)} · 半衰期 {signals.half_life_hours}h · 独立信源 {signals.independent_sources} 个
+                    </span>
+                    <span>
+                      实证密度 {signals.evidence_density}
+                      {signals.feedback_adjustment !== 0
+                        ? ` · 偏好 ${signals.feedback_adjustment > 0 ? '+' : ''}${signals.feedback_adjustment}`
+                        : ''}
+                    </span>
+                  </div>
+                  <p>推荐依据：{rec.reason}</p>
+                  {signalTags.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {signalTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] text-[#72706b]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="space-y-2.5">
@@ -369,10 +345,9 @@ export function TopicCard({
                           href={mat.url}
                           target="_blank"
                           rel="noreferrer"
-                          aria-label="打开原始来源"
-                          className="mt-0.5 shrink-0 rounded-[6px] p-1 text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]"
+                          className="mt-0.5 shrink-0 text-[11px] text-[#72706b] underline decoration-[#d1d1cd] underline-offset-4 hover:text-[#27251e]"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          原文
                         </a>
                       ) : null}
                     </div>
@@ -387,7 +362,7 @@ export function TopicCard({
           </div>
         </div>
 
-        {/* 底部操作行：左 Ghost 轻量动作 + 右 Ink 主按钮 */}
+        {/* 底部操作行：左 标星 + 更多操作 · 右 主按钮 */}
         <div className="flex items-center justify-between gap-2 border-t border-[#e5e3de] pt-3">
           <div className="flex items-center gap-1">
             <button
@@ -395,45 +370,33 @@ export function TopicCard({
               disabled={busy}
               onClick={handleToggleStar}
               title={isStarred ? '取消标星' : '标星收藏'}
-              className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] transition-colors disabled:opacity-50 ${
-                isStarred
-                  ? 'bg-[#f2efe9] text-[#27251e]'
-                  : 'text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
-              }`}
+              aria-label={isStarred ? '取消标星' : '标星收藏'}
+              className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
             >
               <Star
                 className={`h-3.5 w-3.5 ${
                   isStarred ? 'fill-[#27251e] text-[#27251e]' : 'text-[#72706b]'
                 }`}
               />
-              <span>{isStarred ? '已标星' : '标星'}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={busy || editing}
-              onClick={handleStartEdit}
-              title="微调标题与摘要"
-              className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span>微调</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleToggleIgnore}
-              title={isIgnored ? '恢复至今日可写' : '忽略该选题'}
-              className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
-            >
-              {isIgnored ? (
-                <RotateCcw className="h-3.5 w-3.5" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5" />
-              )}
-              <span>{isIgnored ? '恢复' : '忽略'}</span>
-            </button>
+            <ActionMenu
+              size="xs"
+              align="left"
+              ariaLabel="选题卡片操作"
+              items={[
+                {
+                  label: '微调标题与摘要',
+                  disabled: busy || editing,
+                  onClick: handleStartEdit,
+                },
+                {
+                  label: isIgnored ? '恢复至今日可写' : '忽略该选题',
+                  disabled: busy,
+                  onClick: handleToggleIgnore,
+                },
+              ]}
+            />
           </div>
 
           <Button
@@ -441,8 +404,7 @@ export function TopicCard({
             variant="primary"
             onClick={() => onGoStudio(topic.id)}
           >
-            <span>去写稿</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            去写稿
           </Button>
         </div>
       </div>

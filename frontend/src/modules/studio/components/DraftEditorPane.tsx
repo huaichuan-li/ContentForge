@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import {
-  BookOpen,
-  Columns2,
-  Eye,
-  Maximize2,
-  MessageSquarePlus,
-  Minimize2,
-  Pencil,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import { Badge, Button, EmptyState, PillChip } from '@/shared/components/ui';
 import {
   TEMPLATE_CATEGORY_LABELS,
@@ -107,7 +97,6 @@ interface DraftEditorPaneProps {
   onCursorChange?: (cursorPos: number) => void;
   onCitationClick: (refIndex: number) => void;
   onGenerateFirstDraft: () => void;
-  onToggleFocusMode: () => void;
 }
 
 export function DraftEditorPane({
@@ -136,7 +125,6 @@ export function DraftEditorPane({
   onCursorChange,
   onCitationClick,
   onGenerateFirstDraft,
-  onToggleFocusMode,
 }: DraftEditorPaneProps) {
   const [viewMode, setViewMode] = useState<EditorViewMode>('edit');
   const [selectedExcerpt, setSelectedExcerpt] = useState<SelectedExcerpt | null>(null);
@@ -279,15 +267,13 @@ export function DraftEditorPane({
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#fdfbfa] p-6">
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col justify-center">
           <EmptyState
-            icon={<Sparkles className="h-5 w-5 text-[#27251e]" />}
             title="尚未起草初稿 · 选好左侧素材与模板即可开始"
-            description="系统将按所选结构模板起草，并严格基于勾选素材标注 [1][2] 来源编号，生成后可直接在专注长文画布精修或双栏预览。"
+            description="系统将按所选结构模板起草，并严格基于勾选素材标注 [1][2] 来源编号，生成后可直接在长文画布精修或双栏预览。"
             action={
               <Button
                 variant="primary"
                 size="lg"
                 loading={isGenerating}
-                icon={<Sparkles className="h-4 w-4" />}
                 onClick={onGenerateFirstDraft}
               >
                 生成 3 套初稿方案
@@ -298,12 +284,9 @@ export function DraftEditorPane({
           {selectedTemplate && (
             <div className="mt-5 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <BookOpen className="h-4 w-4 text-[#72706b]" />
-                  <span className="text-[13px] font-medium text-[#27251e]">
-                    已选结构：{selectedTemplate.name}
-                  </span>
-                </div>
+                <span className="text-[13px] font-medium text-[#27251e]">
+                  已选结构：{selectedTemplate.name}
+                </span>
                 <Badge variant="default">
                   {TEMPLATE_CATEGORY_LABELS[selectedTemplate.category]}
                 </Badge>
@@ -321,74 +304,66 @@ export function DraftEditorPane({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[#fdfbfa]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-2.5 sm:px-6">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <PillChip
-            active={viewMode === 'edit'}
-            onClick={() => selectView('edit')}
-            icon={<Pencil className="h-3.5 w-3.5" />}
-            className="px-3 py-1 text-[13px]"
-          >
-            编辑
-          </PillChip>
-          <PillChip
-            active={viewMode === 'split'}
-            onClick={() => selectView('split')}
-            icon={<Columns2 className="h-3.5 w-3.5" />}
-            className="hidden px-3 py-1 text-[13px] md:inline-flex"
-          >
-            双栏对照
-          </PillChip>
-          <PillChip
-            active={viewMode === 'preview'}
-            onClick={() => selectView('preview')}
-            icon={<Eye className="h-3.5 w-3.5" />}
-            className="px-3 py-1 text-[13px]"
-          >
-            阅读预览
-          </PillChip>
-        </div>
-
-        <div className="flex items-center gap-3 text-[12px] font-normal text-[#92918b]">
-          <span className="hidden sm:inline">
-            {viewMode === 'edit'
-              ? '保留 [1][2] 维持溯源 · Ctrl+S 保存'
-              : '点击正文 [1][2] 自动定位来源原文'}
-          </span>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e3de] px-4 py-2 sm:px-6">
+        <div
+          role="group"
+          aria-label="编辑视图"
+          className="inline-flex items-center rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea] p-0.5"
+        >
           <button
             type="button"
-            onClick={onToggleFocusMode}
-            className="inline-flex items-center gap-1 rounded-[6px] border border-[#d1d1cd] bg-[#faf8f5] px-2 py-1 text-[12px] font-normal text-[#27251e] transition-colors hover:bg-[#f2efe9]"
+            onClick={() => selectView('edit')}
+            aria-pressed={viewMode === 'edit'}
+            className={`rounded-[6px] px-2.5 py-1 text-[12px] transition-colors ${
+              viewMode === 'edit'
+                ? 'bg-[#fdfbfa] font-medium text-[#27251e] shadow-subtle'
+                : 'text-[#72706b] hover:text-[#27251e]'
+            }`}
           >
-            {focusMode ? (
-              <>
-                <Minimize2 className="h-3 w-3" />
-                退出专注
-              </>
-            ) : (
-              <>
-                <Maximize2 className="h-3 w-3" />
-                独立展开
-              </>
-            )}
+            编辑
+          </button>
+          <button
+            type="button"
+            onClick={() => selectView('split')}
+            aria-pressed={viewMode === 'split'}
+            className={`hidden rounded-[6px] px-2.5 py-1 text-[12px] transition-colors md:inline-flex ${
+              viewMode === 'split'
+                ? 'bg-[#fdfbfa] font-medium text-[#27251e] shadow-subtle'
+                : 'text-[#72706b] hover:text-[#27251e]'
+            }`}
+          >
+            对照
+          </button>
+          <button
+            type="button"
+            onClick={() => selectView('preview')}
+            aria-pressed={viewMode === 'preview'}
+            className={`rounded-[6px] px-2.5 py-1 text-[12px] transition-colors ${
+              viewMode === 'preview'
+                ? 'bg-[#fdfbfa] font-medium text-[#27251e] shadow-subtle'
+                : 'text-[#72706b] hover:text-[#27251e]'
+            }`}
+          >
+            预览
           </button>
         </div>
+
+        {variants.length > 0 && (
+          <DraftVariantsBar
+            variants={variants}
+            selectedVariantId={selectedVariantId}
+            switchingVariant={switchingVariant}
+            disabled={actionsDisabled}
+            inline
+            onSelectVariant={onSelectVariant}
+          />
+        )}
       </div>
 
-      {variants.length > 0 && (
-        <DraftVariantsBar
-          variants={variants}
-          selectedVariantId={selectedVariantId}
-          switchingVariant={switchingVariant}
-          disabled={actionsDisabled}
-          onSelectVariant={onSelectVariant}
-        />
-      )}
-
       {article.citations.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#e5e3de] bg-[#faf8f5]/75 px-4 py-2 sm:px-6">
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#e5e3de] bg-[#faf8f5]/75 px-4 py-1.5 sm:px-6">
           <span className="shrink-0 text-[11px] font-normal text-[#92918b]">
-            溯源引用：
+            引用
           </span>
           {article.citations.map((citation) => {
             const isActive = activeRefIndex === citation.ref_index;
@@ -400,28 +375,16 @@ export function DraftEditorPane({
                 key={citation.ref_index}
                 type="button"
                 onClick={() => onCitationClick(citation.ref_index)}
-                title={`${citation.source_name} · ${citation.title}`}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-normal transition-colors ${
+                title={`${citation.source_name || '来源'} · ${citation.title}${citedInBody ? '' : '（正文未标）'}`}
+                className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
                   isActive
                     ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                    : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:bg-[#f2efe9]'
+                    : citedInBody
+                      ? 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:bg-[#f2efe9]'
+                      : 'border-[#e5e3de] bg-transparent text-[#92918b] hover:bg-[#f2efe9] hover:text-[#27251e]'
                 }`}
               >
-                <span className="font-mono font-medium">
-                  [{citation.ref_index}]
-                </span>
-                <span className="max-w-[140px] truncate">
-                  {citation.source_name || citation.title}
-                </span>
-                {!citedInBody && (
-                  <span
-                    className={
-                      isActive ? 'text-[#faf8f5]/80' : 'text-[#92918b]'
-                    }
-                  >
-                    ·未标
-                  </span>
-                )}
+                [{citation.ref_index}]
               </button>
             );
           })}
@@ -473,7 +436,6 @@ export function DraftEditorPane({
               size="sm"
               disabled={actionsDisabled || selectionTooLong || !selection.comment.trim()}
               loading={submitting === 'create' && isCreatingAnnotation}
-              icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
             >
               添加标注
             </Button>
@@ -482,10 +444,9 @@ export function DraftEditorPane({
               size="sm"
               disabled={actionsDisabled || selectionTooLong}
               loading={submitting === 'rewrite' && (isCreatingAnnotation || isApplyingAnnotationId !== null)}
-              icon={<Sparkles className="h-3.5 w-3.5" />}
               onClick={() => void submitSelection('rewrite')}
             >
-              选中即改（AI 修改此段）
+              选中即改
             </Button>
           </div>
           {selectionTooLong && <p className="text-[12px] text-[#72706b]">每条标注最多选择 4000 字。</p>}

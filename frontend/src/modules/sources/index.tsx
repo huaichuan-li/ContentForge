@@ -1,35 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
+import { Search } from 'lucide-react';
 import {
-  Activity,
-  AlertCircle,
-  ArrowUpDown,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Database,
-  FileCode2,
-  FilePlus2,
-  Filter,
-  Globe,
-  History,
-  Pencil,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Rss,
-  Search,
-  Trash2,
-} from 'lucide-react';
-import {
+  ActionMenu,
   Badge,
   Button,
   Card,
   EmptyState,
   NoticeBanner,
   PageHeader,
-  PillChip,
+  UnderlineTabs,
 } from '@/shared/components/ui';
 import type {
   ManualMaterialPayload,
@@ -73,6 +54,7 @@ import type {
   SourceSortBy,
 } from './types';
 import {
+  extractDomain,
   formatDateTime,
   formatDedupReason,
   formatDurationMs,
@@ -127,11 +109,12 @@ export function SourcesPage() {
   );
   const [sourceSortBy, setSourceSortBy] = useState<SourceSortBy>('id');
 
-  // 健康概览 & 最近抓取日志
+  // 健康概览 & 最近抓取日志 & 定时调度面板
   const [healthSummary, setHealthSummary] = useState<SourceHealthSummary | null>(
     () => cachedBase?.healthSummary ?? null,
   );
   const [logsExpanded, setLogsExpanded] = useState(false);
+  const [schedulerExpanded, setSchedulerExpanded] = useState(false);
 
   // Tab 2: 原始素材池 + 多维筛选
   const [materials, setMaterials] = useState<Material[]>(() => cachedMaterials?.materials ?? []);
@@ -836,44 +819,55 @@ export function SourcesPage() {
     <div className="space-y-6">
       <PageHeader
         title="订阅与素材"
-        description="管理常用 RSS 订阅与原始素材池，系统自动去重并保留原文溯源"
-        badge={
-          <Badge variant="slate">
-            {stats.activeCount} / {stats.totalSources} 启用中
-          </Badge>
-        }
+        description="管理 RSS 订阅与原始素材池，自动去重并保留原文溯源"
         actions={
           <>
             <Button
               variant="outline"
-              icon={<FileCode2 className="h-4 w-4" />}
-              onClick={() => setOpmlModalOpen(true)}
-            >
-              OPML 导入/导出
-            </Button>
-            <Button
-              variant="outline"
-              icon={<FilePlus2 className="h-4 w-4" />}
-              onClick={() => setManualModalOpen(true)}
-            >
-              手动录入素材
-            </Button>
-            <Button
-              variant="outline"
-              icon={<RefreshCw className="h-4 w-4" />}
               loading={fetchingAll}
               disabled={fetchingDue}
               onClick={() => void handleFetchAll()}
             >
-              全部立即抓取
+              全部抓取
             </Button>
             <Button
               variant="primary"
-              icon={<Plus className="h-4 w-4" />}
               onClick={handleOpenCreateSource}
             >
               新增订阅源
             </Button>
+            <ActionMenu
+              size="sm"
+              ariaLabel="订阅与素材更多操作"
+              items={[
+                {
+                  label: '手动录入素材',
+                  onClick: () => setManualModalOpen(true),
+                },
+                {
+                  label: 'OPML 导入 / 导出',
+                  onClick: () => setOpmlModalOpen(true),
+                },
+                {
+                  label:
+                    (schedulerStatus?.due_sources_count ?? 0) > 0
+                      ? `仅抓到期源 (${schedulerStatus?.due_sources_count})`
+                      : '仅抓到期源',
+                  disabled: fetchingDue || fetchingAll,
+                  onClick: () => void handleFetchDue(),
+                },
+                {
+                  label: '定时采集设置',
+                  hint: schedulerStatus?.enabled ? '已开' : '已关',
+                  onClick: () => setSchedulerExpanded((prev) => !prev),
+                },
+                {
+                  label: '最近抓取日志',
+                  hint: recentRuns.length > 0 ? `${recentRuns.length} 条` : undefined,
+                  onClick: () => setLogsExpanded((prev) => !prev),
+                },
+              ]}
+            />
           </>
         }
       />
@@ -884,16 +878,18 @@ export function SourcesPage() {
         </p>
       ) : null}
 
-      {/* 定时自动采集调度控制条 */}
-      <SchedulerBar
-        status={schedulerStatus}
-        loading={loadingScheduler}
-        toggling={togglingScheduler}
-        fetchingDue={fetchingDue}
-        onToggleEnabled={(nextEnabled) => void handleToggleSchedulerEnabled(nextEnabled)}
-        onChangeTickSeconds={(seconds) => void handleChangeSchedulerTick(seconds)}
-        onFetchDue={() => void handleFetchDue()}
-      />
+      {/* 按需展开的定时自动采集调度控制条 */}
+      {schedulerExpanded ? (
+        <SchedulerBar
+          status={schedulerStatus}
+          loading={loadingScheduler}
+          toggling={togglingScheduler}
+          fetchingDue={fetchingDue}
+          onToggleEnabled={(nextEnabled) => void handleToggleSchedulerEnabled(nextEnabled)}
+          onChangeTickSeconds={(seconds) => void handleChangeSchedulerTick(seconds)}
+          onFetchDue={() => void handleFetchDue()}
+        />
+      ) : null}
 
       {/* 透明抓取与去重明细汇总卡 */}
       {fetchSummary ? (
@@ -926,69 +922,50 @@ export function SourcesPage() {
         </NoticeBanner>
       ) : null}
 
-      {/* 顶部 PillChip Tab 切换 + RSS 健康概览 + 最近抓取日志 */}
-      <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <PillChip
-            active={activeTab === 'sources'}
-            icon={<Rss className="h-3.5 w-3.5" />}
-            count={stats.totalSources}
-            onClick={() => setActiveTab('sources')}
-          >
-            订阅源列表
-          </PillChip>
-          <PillChip
-            active={activeTab === 'materials'}
-            icon={<Database className="h-3.5 w-3.5" />}
-            count={stats.totalMaterials}
-            onClick={() => setActiveTab('materials')}
-          >
-            原始素材池（已去重）
-          </PillChip>
-        </div>
+      {/* 顶部简洁下划线 Tab 切换 + 安静状态入口 */}
+      <div className="flex flex-col gap-2.5 border-b border-[#e5e3de] sm:flex-row sm:items-end sm:justify-between">
+        <UnderlineTabs
+          value={activeTab}
+          onChange={(next) => setActiveTab(next as ActiveTab)}
+          items={[
+            { value: 'sources', label: '订阅源', count: stats.totalSources },
+            { value: 'materials', label: '素材池', count: stats.totalMaterials },
+          ]}
+        />
 
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <div
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 ${
-              stats.failingCount > 0
-                ? 'border-[#dec7ba] bg-[#f7f0eb] text-[#9a3412]'
-                : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b]'
+        <div className="flex flex-wrap items-center gap-3 pb-2 text-[12px] text-[#72706b]">
+          <button
+            type="button"
+            onClick={() => setSchedulerExpanded((prev) => !prev)}
+            className={`transition-colors hover:text-[#27251e] ${
+              schedulerExpanded ? 'font-medium text-[#27251e]' : ''
             }`}
           >
-            <Activity className="h-3.5 w-3.5" />
-            <span>
-              RSS 健康：<span className="font-medium text-[#27251e]">健康 {stats.healthyCount}</span>
-              {' / '}
-              <span
-                className={
-                  stats.failingCount > 0
-                    ? 'font-medium text-[#9a3412]'
-                    : 'font-medium text-[#27251e]'
-                }
-              >
-                异常 {stats.failingCount}
-              </span>
-              {' / '}
-              <span>未测 {stats.untestedCount}</span>
-            </span>
-          </div>
+            定时采集（{schedulerStatus?.enabled ? '已开' : '已关'}）
+          </button>
 
+          {stats.failingCount > 0 ? (
+            <>
+              <span className="text-[#d1d1cd]">·</span>
+              <button
+                type="button"
+                onClick={() => setLogsExpanded(true)}
+                className="font-medium text-[#9a3412] hover:underline"
+              >
+                {stats.failingCount} 个源异常
+              </button>
+            </>
+          ) : null}
+
+          <span className="text-[#d1d1cd]">·</span>
           <button
             type="button"
             onClick={() => setLogsExpanded((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[12px] transition-colors ${
-              logsExpanded
-                ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                : 'border-[#d1d1cd] bg-transparent text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
+            className={`transition-colors hover:text-[#27251e] ${
+              logsExpanded ? 'font-medium text-[#27251e]' : ''
             }`}
           >
-            <History className="h-3.5 w-3.5" />
-            <span>最近抓取日志 ({recentRuns.length})</span>
-            {logsExpanded ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
+            抓取日志 ({recentRuns.length})
           </button>
         </div>
       </div>
@@ -1003,10 +980,9 @@ export function SourcesPage() {
             <Button
               size="xs"
               variant="ghost"
-              icon={<RefreshCw className="h-3 w-3" />}
               onClick={() => void loadHealthSummary()}
             >
-              刷新日志
+              刷新
             </Button>
           }
         >
@@ -1075,74 +1051,66 @@ export function SourcesPage() {
       {/* Tab 1: 订阅源列表 */}
       {activeTab === 'sources' ? (
         <div className="space-y-4">
-          {/* 搜索 + 类型/状态筛选 + 排序栏 */}
-          <Card padding="sm">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#92918b]" />
-                <input
-                  type="text"
-                  value={sourceSearch}
-                  onChange={(e) => setSourceSearch(e.target.value)}
-                  placeholder="搜索订阅源名称、标签、所属 IP 或 URL…"
-                  className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] py-2 pl-9 pr-3 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:bg-[#fdfbfa] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Filter className="h-4 w-4 shrink-0 text-[#92918b]" />
-
-                <select
-                  aria-label="按类型筛选订阅源"
-                  value={sourceTypeFilter}
-                  onChange={(e) => setSourceTypeFilter(e.target.value as SourceType | 'all')}
-                  className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
-                >
-                  <option value="all">全部类型</option>
-                  <option value="rss">RSS 优先</option>
-                  <option value="manual">手动录入</option>
-                </select>
-
-                <select
-                  aria-label="按启停状态筛选订阅源"
-                  value={sourceActiveFilter}
-                  onChange={(e) =>
-                    setSourceActiveFilter(e.target.value as 'all' | 'active' | 'inactive')
-                  }
-                  className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
-                >
-                  <option value="all">全部状态</option>
-                  <option value="active">仅看启用</option>
-                  <option value="inactive">仅看停用</option>
-                </select>
-
-                <div className="inline-flex items-center gap-1.5">
-                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
-                  <select
-                    aria-label="订阅源排序方式"
-                    value={sourceSortBy}
-                    onChange={(e) => setSourceSortBy(e.target.value as SourceSortBy)}
-                    className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-2 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
-                  >
-                    <option value="id">默认排序（最新创建）</option>
-                    <option value="weight">权重从高到低</option>
-                    <option value="last_fetched_at">最近抓取优先</option>
-                  </select>
-                </div>
-
-                {hasSourceFilters ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon={<RotateCcw className="h-3.5 w-3.5" />}
-                    onClick={handleResetSourceFilters}
-                  >
-                    重置
-                  </Button>
-                ) : null}
-              </div>
+          {/* 单行搜索 + 类型/状态/排序栏 */}
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#92918b]" />
+              <input
+                type="text"
+                value={sourceSearch}
+                onChange={(e) => setSourceSearch(e.target.value)}
+                placeholder="搜索订阅源名称、标签、所属 IP 或 URL…"
+                className="w-full rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] py-1.5 pl-8 pr-3 text-[13px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+              />
             </div>
-          </Card>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="按类型筛选订阅源"
+                value={sourceTypeFilter}
+                onChange={(e) => setSourceTypeFilter(e.target.value as SourceType | 'all')}
+                className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+              >
+                <option value="all">全部类型</option>
+                <option value="rss">RSS 优先</option>
+                <option value="manual">手动录入</option>
+              </select>
+
+              <select
+                aria-label="按启停状态筛选订阅源"
+                value={sourceActiveFilter}
+                onChange={(e) =>
+                  setSourceActiveFilter(e.target.value as 'all' | 'active' | 'inactive')
+                }
+                className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+              >
+                <option value="all">全部状态</option>
+                <option value="active">仅看启用</option>
+                <option value="inactive">仅看停用</option>
+              </select>
+
+              <select
+                aria-label="订阅源排序方式"
+                value={sourceSortBy}
+                onChange={(e) => setSourceSortBy(e.target.value as SourceSortBy)}
+                className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+              >
+                <option value="id">默认排序</option>
+                <option value="weight">权重从高到低</option>
+                <option value="last_fetched_at">最近抓取优先</option>
+              </select>
+
+              {hasSourceFilters ? (
+                <button
+                  type="button"
+                  onClick={handleResetSourceFilters}
+                  className="px-1.5 py-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+                >
+                  重置
+                </button>
+              ) : null}
+            </div>
+          </div>
 
           {loadingSources ? (
             <Card padding="lg">
@@ -1150,12 +1118,11 @@ export function SourcesPage() {
             </Card>
           ) : sources.length === 0 ? (
             <EmptyState
-              icon={<Rss className="h-5 w-5" />}
               title={hasSourceFilters ? '当前筛选条件下暂无订阅源' : '还没有配置任何订阅源'}
               description={
                 hasSourceFilters
                   ? '请尝试清空关键词或放宽类型与状态筛选条件。'
-                  : '先添加 3–5 个高质量行业 RSS 订阅源（支持一键推荐模板或 OPML 批量导入），或通过「手动录入素材」补充一手资讯。'
+                  : '先添加 3–5 个高质量 RSS 订阅源（支持 OPML 批量导入），或手动录入一手资讯。'
               }
               action={
                 hasSourceFilters ? (
@@ -1164,22 +1131,21 @@ export function SourcesPage() {
                   </Button>
                 ) : (
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button icon={<Plus className="h-4 w-4" />} onClick={handleOpenCreateSource}>
+                    <Button onClick={handleOpenCreateSource}>
                       新增首个订阅源
                     </Button>
                     <Button
                       variant="outline"
-                      icon={<FileCode2 className="h-4 w-4" />}
                       onClick={() => setOpmlModalOpen(true)}
                     >
-                      OPML 批量导入
+                      OPML 导入
                     </Button>
                   </div>
                 )
               }
             />
           ) : (
-            <div className="grid grid-cols-1 gap-3.5">
+            <div className="grid grid-cols-1 gap-3">
               {sources.map((source) => {
                 const isFetching = fetchingSourceId === source.id;
                 const isToggling = togglingSourceId === source.id;
@@ -1187,7 +1153,7 @@ export function SourcesPage() {
                 const materialCount = source.material_count ?? 0;
                 const health = source.health;
                 const isHealthFailed = health?.last_status === 'failed';
-                const healthDuration = formatDurationMs(health?.last_duration_ms);
+                const domainLabel = source.url ? extractDomain(source.url) : '手动补料通道';
 
                 return (
                   <Card
@@ -1197,205 +1163,118 @@ export function SourcesPage() {
                       isHealthFailed
                         ? 'border-[#dec7ba] bg-[#fdfbfa]'
                         : !source.is_active
-                          ? 'opacity-70'
+                          ? 'opacity-65'
                           : undefined
                     }
                   >
-                    <div className="flex flex-col gap-3.5 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-[16px] font-medium text-[#27251e]">{source.name}</h3>
-                          <Badge variant="slate">
-                            {source.source_type === 'rss' ? 'RSS 优先' : '手动录入'}
-                          </Badge>
                           {!source.is_active ? <Badge variant="slate">已停用</Badge> : null}
-                          {source.is_due ? <Badge variant="teal">已到期待抓</Badge> : null}
-
-                          {/* 单源健康状态徽章 */}
-                          {source.source_type === 'rss' && health ? (
-                            health.last_status === 'failed' ? (
-                              <Badge variant="rose">
-                                最近抓取失败（连续 {Math.max(1, health.consecutive_failures)} 次）
-                              </Badge>
-                            ) : health.last_status === 'not_modified' ? (
-                              <Badge variant="slate">
-                                304 缓存健康{healthDuration ? ` · ${healthDuration}` : ''}
-                              </Badge>
-                            ) : health.last_status === 'fallback' ? (
-                              <Badge variant="slate">Mock 演示源</Badge>
-                            ) : (
-                              <Badge variant="slate">
-                                抓取健康{healthDuration ? ` · ${healthDuration}` : ''}
-                              </Badge>
-                            )
+                          {isHealthFailed && health ? (
+                            <Badge variant="rose">
+                              连续失败 {Math.max(1, health.consecutive_failures)} 次
+                            </Badge>
                           ) : null}
-
                           <span className="text-[12px] text-[#92918b]">
-                            IP：{source.ip_topic} · 权重 {source.weight}/10
+                            {source.ip_topic} · 权重 {source.weight}/10
                           </span>
+                        </div>
 
+                        {isHealthFailed && health?.last_error ? (
+                          <div className="rounded-[8px] border border-[#dec7ba] bg-[#f7f0eb] px-3 py-1.5 text-[12px] text-[#9a3412]">
+                            最近错误：{health.last_error}
+                            {health.last_checked_at ? (
+                              <span className="ml-2 text-[11px] opacity-80">
+                                ({formatShortDateTime(health.last_checked_at)})
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#72706b]">
+                          {source.url ? (
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={source.url}
+                              className="hover:text-[#27251e] hover:underline"
+                            >
+                              {domainLabel}
+                            </a>
+                          ) : (
+                            <span className="text-[#92918b]">{domainLabel}</span>
+                          )}
+                          <span className="text-[#d1d1cd]">·</span>
+                          <span>
+                            {source.source_type === 'manual'
+                              ? '按需手动'
+                              : formatInterval(source.fetch_interval_minutes)}
+                          </span>
+                          <span className="text-[#d1d1cd]">·</span>
+                          <span>最近 {formatDateTime(source.last_fetched_at)}</span>
+                          <span className="text-[#d1d1cd]">·</span>
                           <button
                             type="button"
                             onClick={() => handleJumpToSourceMaterials(source.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2.5 py-0.5 text-[11px] text-[#27251e] transition-colors hover:border-[#016a71] hover:text-[#016a71]"
-                            title="点击跳转到原始素材池并按该源筛选"
+                            title="点击查看该订阅源入库素材"
+                            className="text-[#27251e] transition-colors hover:text-[#016a71] hover:underline"
                           >
-                            <Database className="h-3 w-3" />
-                            已入库 {materialCount} 篇
+                            {materialCount} 篇素材
                           </button>
+                          {source.tags.slice(0, 3).map((tag) => (
+                            <span key={tag} className="text-[11px] text-[#92918b]">
+                              #{tag}
+                            </span>
+                          ))}
                         </div>
-
-                        {/* 失败原因行内直出（克制锈红） */}
-                        {isHealthFailed && health?.last_error ? (
-                          <div className="flex items-start gap-2 rounded-[12px] border border-[#dec7ba] bg-[#f7f0eb] px-3 py-2 text-[12px] text-[#9a3412]">
-                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <span className="font-medium">最近错误：</span>
-                              <span>{health.last_error}</span>
-                              {health.last_checked_at ? (
-                                <span className="ml-2 text-[11px] opacity-80">
-                                  ({formatShortDateTime(health.last_checked_at)})
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-                        ) : null}
-
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] text-[#72706b]">
-                          <span className="inline-flex max-w-full items-center gap-1.5">
-                            <Globe className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
-                            {source.url ? (
-                              <a
-                                href={source.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="truncate text-[#72706b] hover:text-[#27251e] hover:underline"
-                                title={source.url}
-                              >
-                                {source.url}
-                              </a>
-                            ) : (
-                              <span className="text-[#92918b]">
-                                无固定 RSS 链接（手动补料通道）
-                              </span>
-                            )}
-                          </span>
-
-                          <span className="inline-flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5 shrink-0 text-[#92918b]" />
-                            频率：
-                            <span className="text-[#27251e]">
-                              {source.source_type === 'manual'
-                                ? '按需手动'
-                                : formatInterval(source.fetch_interval_minutes)}
-                            </span>
-                          </span>
-
-                          <span>
-                            最近抓取：
-                            <span className="text-[#27251e]">
-                              {formatDateTime(source.last_fetched_at)}
-                            </span>
-                          </span>
-
-                          {source.source_type === 'rss' && source.is_active ? (
-                            <span>
-                              下次定时：
-                              <span
-                                className={
-                                  source.is_due
-                                    ? 'font-medium text-[#27251e]'
-                                    : 'text-[#27251e]'
-                                }
-                              >
-                                {source.is_due
-                                  ? '已到期'
-                                  : formatShortDateTime(source.next_fetch_at, '按计划')}
-                              </span>
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {source.tags.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                            {source.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-full border border-[#e5e3de] bg-[#faf8f5] px-2 py-0.5 text-[11px] text-[#72706b]"
-                              >
-                                #{tag}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
                       </div>
 
-                      {/* 右侧操作与启停开关 */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#e5e3de] pt-3 lg:border-t-0 lg:pt-0">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={source.is_active}
-                          disabled={isToggling}
-                          onClick={() => void handleToggleSource(source)}
-                          className="inline-flex items-center gap-2 rounded-[6px] border border-[#d1d1cd] bg-transparent px-2.5 py-1.5 text-[12px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] disabled:opacity-50"
-                          title="切换启用/停用状态"
-                        >
-                          <span
-                            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                              source.is_active ? 'bg-[#016a71]' : 'bg-[#d1d1cd]'
-                            }`}
-                          >
-                            <span
-                              className={`inline-block h-3 w-3 transform rounded-full bg-[#faf8f5] transition-transform ${
-                                source.is_active ? 'translate-x-3.5' : 'translate-x-0.5'
-                              }`}
-                            />
-                          </span>
-                          <span>{source.is_active ? '启用' : '停用'}</span>
-                        </button>
-
+                      {/* 右侧单动作 + 更多操作菜单 */}
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {source.source_type === 'rss' ? (
                           <Button
                             size="sm"
                             variant={source.is_due || isHealthFailed ? 'primary' : 'outline'}
-                            icon={<RefreshCw className="h-3.5 w-3.5" />}
                             loading={isFetching}
                             disabled={!source.is_active || fetchingAll || fetchingDue}
                             onClick={() => void handleFetchSingle(source)}
                           >
-                            {isHealthFailed ? '重试抓取' : '立即抓取'}
+                            {isHealthFailed ? '重试' : '立即抓取'}
                           </Button>
                         ) : (
                           <Button
                             size="sm"
                             variant="outline"
-                            icon={<FilePlus2 className="h-3.5 w-3.5" />}
                             onClick={() => setManualModalOpen(true)}
                           >
                             手动补料
                           </Button>
                         )}
 
-                        <Button
+                        <ActionMenu
                           size="sm"
-                          variant="outline"
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => handleOpenEditSource(source)}
-                        >
-                          编辑
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={<Trash2 className="h-3.5 w-3.5 text-[#9a3412]" />}
-                          loading={isDeleting}
-                          onClick={() => void handleDeleteSource(source)}
-                          aria-label={`删除 ${source.name}`}
-                        >
-                          删除
-                        </Button>
+                          ariaLabel={`订阅源 ${source.name} 更多操作`}
+                          items={[
+                            {
+                              label: source.is_active ? '停用订阅源' : '启用订阅源',
+                              disabled: isToggling,
+                              onClick: () => void handleToggleSource(source),
+                            },
+                            {
+                              label: '编辑订阅源',
+                              onClick: () => handleOpenEditSource(source),
+                            },
+                            {
+                              label: isDeleting ? '正在删除…' : '删除订阅源',
+                              danger: true,
+                              disabled: isDeleting,
+                              onClick: () => void handleDeleteSource(source),
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                   </Card>

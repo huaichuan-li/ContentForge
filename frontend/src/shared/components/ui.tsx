@@ -1,10 +1,17 @@
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Info,
   Loader2,
+  MoreHorizontal,
   X,
 } from 'lucide-react';
 
@@ -111,7 +118,7 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        'mb-8 flex flex-col gap-4 border-b border-[#e5e3de] pb-5 sm:flex-row sm:items-start sm:justify-between',
+        'mb-6 flex flex-col gap-4 border-b border-[#e5e3de] pb-4 sm:flex-row sm:items-start sm:justify-between',
         className
       )}
     >
@@ -623,6 +630,185 @@ export function ScoreBar({
           style={{ width: `${percent}%` }}
         />
       </div>
+    </div>
+  );
+}
+
+/* ========================= ActionMenu ========================= */
+
+export interface ActionMenuItem {
+  label: string;
+  hint?: string;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  hidden?: boolean;
+}
+
+export interface ActionMenuProps {
+  items: ActionMenuItem[];
+  ariaLabel?: string;
+  align?: 'left' | 'right';
+  size?: 'xs' | 'sm';
+  triggerClassName?: string;
+}
+
+export function ActionMenu({
+  items,
+  ariaLabel = '更多操作',
+  align = 'right',
+  size = 'sm',
+  triggerClassName,
+}: ActionMenuProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const visibleItems = items.filter((item) => !item.hidden);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  if (visibleItems.length === 0) {
+    return null;
+  }
+
+  return (
+    <div ref={rootRef} className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        className={cn(
+          'inline-flex items-center justify-center rounded-[6px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35',
+          size === 'xs' ? 'h-7 w-7' : 'h-8 w-8',
+          open && 'bg-[#f2efe9] text-[#27251e]',
+          triggerClassName
+        )}
+      >
+        <MoreHorizontal
+          className={size === 'xs' ? 'h-3.5 w-3.5' : 'h-4 w-4'}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          className={cn(
+            'absolute top-full z-40 mt-1.5 min-w-[148px] rounded-[12px] border border-[#d1d1cd] bg-[#fdfbfa] py-1 shadow-subtle',
+            align === 'left' ? 'left-0' : 'right-0'
+          )}
+        >
+          {visibleItems.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (item.disabled) return;
+                setOpen(false);
+                item.onClick();
+              }}
+              className={cn(
+                'flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12px] leading-[1.45] font-normal transition-colors disabled:cursor-not-allowed disabled:opacity-45',
+                item.danger
+                  ? 'text-[#9a3412] hover:bg-[#f7f0eb]'
+                  : 'text-[#27251e] hover:bg-[#f2efe9]'
+              )}
+            >
+              <span className="truncate">{item.label}</span>
+              {item.hint ? (
+                <span className="shrink-0 text-[11px] text-[#92918b]">
+                  {item.hint}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* ========================= UnderlineTabs ========================= */
+
+export interface UnderlineTabItem {
+  value: string;
+  label: string;
+  count?: number;
+}
+
+export interface UnderlineTabsProps {
+  items: UnderlineTabItem[];
+  value: string;
+  onChange: (value: string) => void;
+  size?: 'sm' | 'md';
+  className?: string;
+}
+
+export function UnderlineTabs({
+  items,
+  value,
+  onChange,
+  size = 'md',
+  className,
+}: UnderlineTabsProps) {
+  return (
+    <div
+      role="tablist"
+      className={cn('flex flex-wrap items-center gap-4', className)}
+    >
+      {items.map((item) => {
+        const active = item.value === value;
+        return (
+          <button
+            key={item.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(item.value)}
+            className={cn(
+              'inline-flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors focus-visible:outline-none',
+              size === 'sm'
+                ? 'py-1.5 text-[12px] leading-[1.4]'
+                : 'py-2 text-[14px] leading-[1.4]',
+              active
+                ? 'border-[#27251e] font-medium text-[#27251e]'
+                : 'border-transparent font-normal text-[#72706b] hover:text-[#27251e]'
+            )}
+          >
+            <span>{item.label}</span>
+            {typeof item.count === 'number' ? (
+              <span className="text-[11px] font-normal tabular-nums text-[#92918b]">
+                {item.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
     </div>
   );
 }

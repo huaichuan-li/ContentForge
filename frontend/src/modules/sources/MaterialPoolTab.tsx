@@ -1,26 +1,6 @@
 import { useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  Clock,
-  Database,
-  ExternalLink,
-  FilePlus2,
-  FileText,
-  Filter,
-  Pencil,
-  RotateCcw,
-  Search,
-  Sparkles,
-  Tag,
-  Trash2,
-} from 'lucide-react';
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  PillChip,
-} from '@/shared/components/ui';
+import { Search } from 'lucide-react';
+import { ActionMenu, Button, Card, EmptyState } from '@/shared/components/ui';
 import type { Material } from '@/shared/types';
 import type { EnrichedSource } from './types';
 import {
@@ -99,103 +79,79 @@ export function MaterialPoolTab({
 
   return (
     <div className="space-y-4">
-      <Card padding="sm">
-        <div className="space-y-3">
-          {/* 第一行：搜索框 + 来源筛选 + 重置 */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#92918b]" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchQueryChange(e.target.value)}
-                placeholder="搜索素材标题、摘要、正文关键词或标签…"
-                className="w-full rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] py-2 pl-9 pr-3 text-[14px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:bg-[#fdfbfa] focus:outline-none"
-              />
-            </div>
+      {/* 单行简洁筛选条 */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#92918b]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            placeholder="搜索素材标题、正文关键词或标签…"
+            className="w-full rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] py-1.5 pl-8 pr-3 text-[13px] text-[#27251e] placeholder:text-[#92918b] focus:border-[#016a71] focus:outline-none"
+          />
+        </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Filter className="h-4 w-4 shrink-0 text-[#92918b]" />
-              <select
-                aria-label="按来源筛选素材"
-                value={sourceFilterId}
-                onChange={(e) => onSourceFilterChange(e.target.value)}
-                className="rounded-[12px] border border-[#d1d1cd] bg-[#faf8f5] px-3 py-2 text-[13px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
-              >
-                <option value="all">全部来源</option>
-                <option value="manual">仅看手动录入</option>
-                {allSources.map((src) => (
-                  <option key={src.id} value={String(src.id)}>
-                    {src.name}
-                    {typeof src.material_count === 'number' ? ` (${src.material_count})` : ''}
-                  </option>
-                ))}
-              </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="按来源筛选素材"
+            value={sourceFilterId}
+            onChange={(e) => onSourceFilterChange(e.target.value)}
+            className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+          >
+            <option value="all">全部来源</option>
+            <option value="manual">仅看手动录入</option>
+            {allSources.map((src) => (
+              <option key={src.id} value={String(src.id)}>
+                {src.name}
+                {typeof src.material_count === 'number' ? ` (${src.material_count})` : ''}
+              </option>
+            ))}
+          </select>
 
-              {hasActiveFilters ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<RotateCcw className="h-3.5 w-3.5" />}
-                  onClick={onResetFilters}
-                >
-                  清空筛选
-                </Button>
-              ) : null}
-            </div>
-          </div>
+          <select
+            aria-label="按入库时间筛选"
+            value={selectedHours === null ? '' : String(selectedHours)}
+            onChange={(e) => {
+              const raw = e.target.value;
+              onHoursChange(raw ? Number(raw) : null);
+            }}
+            className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+          >
+            {TIME_WINDOW_OPTIONS.map((opt) => (
+              <option key={opt.label} value={opt.hours === null ? '' : String(opt.hours)}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
-          {/* 第二行：时间窗口快速筛选 PillChip */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-[#e5e3de] pt-2.5">
-            <span className="inline-flex items-center gap-1 text-[12px] text-[#72706b]">
-              <Clock className="h-3.5 w-3.5 text-[#92918b]" />
-              入库时间：
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {TIME_WINDOW_OPTIONS.map((opt) => (
-                <PillChip
-                  key={opt.label}
-                  active={selectedHours === opt.hours}
-                  onClick={() => onHoursChange(opt.hours)}
-                  className="px-2.5 py-1 text-[12px]"
-                >
-                  {opt.label}
-                </PillChip>
-              ))}
-            </div>
-          </div>
-
-          {/* 第三行：可点击标签 PillChip */}
           {displayTags.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e5e3de] pt-2.5">
-              <span className="inline-flex items-center gap-1 text-[12px] text-[#72706b]">
-                <Tag className="h-3.5 w-3.5 text-[#92918b]" />
-                标签快筛：
-              </span>
-              <PillChip
-                active={selectedTag === ''}
-                onClick={() => onTagChange('')}
-                className="px-2.5 py-0.5 text-[12px]"
-              >
-                全部标签
-              </PillChip>
-              {displayTags.map((tag) => {
-                const active = selectedTag === tag;
-                return (
-                  <PillChip
-                    key={tag}
-                    active={active}
-                    onClick={() => onTagChange(active ? '' : tag)}
-                    className="px-2.5 py-0.5 text-[12px]"
-                  >
-                    #{tag}
-                  </PillChip>
-                );
-              })}
-            </div>
+            <select
+              aria-label="按标签筛选"
+              value={selectedTag}
+              onChange={(e) => onTagChange(e.target.value)}
+              className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+            >
+              <option value="">全部标签</option>
+              {displayTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          ) : null}
+
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="px-1.5 py-1 text-[12px] text-[#72706b] transition-colors hover:text-[#27251e]"
+            >
+              清空
+            </button>
           ) : null}
         </div>
-      </Card>
+      </div>
 
       {/* 素材卡片列表 */}
       {loading ? (
@@ -204,21 +160,16 @@ export function MaterialPoolTab({
         </Card>
       ) : materials.length === 0 ? (
         <EmptyState
-          icon={<Database className="h-5 w-5" />}
           title="当前筛选条件下暂无原始素材"
-          description="可以放宽时间窗口或标签筛选、触发 RSS 抓取，或使用「手动录入素材」直接粘贴网页链接与正文。"
+          description="可以放宽时间窗口或标签筛选、触发 RSS 抓取，或手动录入素材。"
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               {hasActiveFilters ? (
                 <Button variant="outline" onClick={onResetFilters}>
-                  重置全部筛选
+                  重置筛选
                 </Button>
               ) : null}
-              <Button
-                variant="primary"
-                icon={<FilePlus2 className="h-4 w-4" />}
-                onClick={onOpenManualModal}
-              >
+              <Button variant="primary" onClick={onOpenManualModal}>
                 手动录入素材
               </Button>
             </div>
@@ -234,24 +185,32 @@ export function MaterialPoolTab({
             const isFetchingDetail = loadingMaterialId === item.id;
             const contentChars = item.content_length ?? item.content.length;
             const rowBusy = isConverting || isDeleting || isEnriching;
+            const canExpand = contentChars > (item.summary?.length ?? 0);
+
+            const toggleMaterialExpand = () => {
+              const nextExpanded = !isExpanded;
+              setExpandedMaterialId(nextExpanded ? item.id : null);
+              if (nextExpanded && !item.content && onExpandMaterial) {
+                onExpandMaterial(item);
+              }
+            };
 
             return (
               <Card key={item.id} padding="sm">
-                <div className="space-y-2.5">
-                  <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="slate">
+                <div className="space-y-2">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[#92918b]">
+                        <span className="font-medium text-[#72706b]">
                           {item.source_name || (item.is_manual ? '手动录入' : 'RSS 订阅')}
-                        </Badge>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#e5e3de] bg-[#faf8f5] px-2 py-0.5 text-[11px] tabular-nums text-[#72706b]">
-                          <FileText className="h-3 w-3 text-[#92918b]" />
-                          正文 {contentChars} 字
                         </span>
+                        <span>·</span>
+                        <span className="tabular-nums">{contentChars} 字</span>
                         {item.url ? (
-                          <span className="text-[12px] text-[#92918b]">
-                            {extractDomain(item.url)}
-                          </span>
+                          <>
+                            <span>·</span>
+                            <span>{extractDomain(item.url)}</span>
+                          </>
                         ) : null}
                       </div>
                       <h3 className="text-[16px] font-medium leading-[1.4] text-[#27251e]">
@@ -259,64 +218,54 @@ export function MaterialPoolTab({
                       </h3>
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {item.url ? (
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-[6px] border border-[#d1d1cd] bg-transparent px-2.5 py-1.5 text-[12px] text-[#72706b] transition-colors hover:bg-[#f2efe9] hover:text-[#27251e]"
-                        >
-                          原文
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      ) : null}
-
-                      {item.url ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          icon={<Sparkles className="h-3.5 w-3.5" />}
-                          loading={isEnriching}
-                          disabled={rowBusy && !isEnriching}
-                          onClick={() => onEnrichMaterial(item)}
-                        >
-                          抓取原文全文
-                        </Button>
-                      ) : null}
-
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        icon={<Pencil className="h-3.5 w-3.5" />}
-                        disabled={rowBusy}
-                        onClick={() => onEditMaterial(item)}
-                      >
-                        编辑补料
-                      </Button>
-
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <Button
                         size="sm"
                         variant="primary"
-                        icon={<ArrowRight className="h-3.5 w-3.5" />}
                         loading={isConverting}
                         disabled={rowBusy && !isConverting}
                         onClick={() => onConvertToTopic(item)}
                       >
-                        直接去写稿
+                        去写稿
                       </Button>
 
-                      <Button
+                      <ActionMenu
                         size="sm"
-                        variant="ghost"
-                        icon={<Trash2 className="h-3.5 w-3.5 text-[#9a3412]" />}
-                        loading={isDeleting}
-                        disabled={rowBusy && !isDeleting}
-                        onClick={() => onDeleteMaterial(item)}
-                        aria-label={`删除素材 ${item.title}`}
-                      >
-                        删除
-                      </Button>
+                        ariaLabel={`素材 ${item.title} 更多操作`}
+                        items={[
+                          {
+                            label: isExpanded ? '收起正文' : '展开正文',
+                            hidden: !canExpand,
+                            onClick: toggleMaterialExpand,
+                          },
+                          {
+                            label: '打开原文链接',
+                            hidden: !item.url,
+                            onClick: () => {
+                              if (item.url) {
+                                window.open(item.url, '_blank', 'noopener,noreferrer');
+                              }
+                            },
+                          },
+                          {
+                            label: isEnriching ? '正在抓取全文…' : '抓取原文全文',
+                            hidden: !item.url,
+                            disabled: rowBusy,
+                            onClick: () => onEnrichMaterial(item),
+                          },
+                          {
+                            label: '编辑补料',
+                            disabled: rowBusy,
+                            onClick: () => onEditMaterial(item),
+                          },
+                          {
+                            label: isDeleting ? '正在删除…' : '删除素材',
+                            danger: true,
+                            disabled: rowBusy,
+                            onClick: () => onDeleteMaterial(item),
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -330,44 +279,35 @@ export function MaterialPoolTab({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e3de] pt-2.5 text-[12px] text-[#92918b]">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                      <span>发布：{formatDateTime(item.published_at, '时间未知')}</span>
-                      <span>入库：{formatDateTime(item.fetched_at, '时间未知')}</span>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {item.tags.map((tag) => {
-                          const active = selectedTag === tag;
-                          return (
-                            <button
-                              key={tag}
-                              type="button"
-                              onClick={() => onTagChange(active ? '' : tag)}
-                              className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${
-                                active
-                                  ? 'bg-[#016a71] text-[#faf8f5]'
-                                  : 'border border-[#e5e3de] bg-[#faf8f5] text-[#72706b] hover:border-[#d1d1cd] hover:text-[#27251e]'
-                              }`}
-                            >
-                              #{tag}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e3de] pt-2 text-[12px] text-[#92918b]">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span>{formatDateTime(item.published_at || item.fetched_at, '时间未知')}</span>
+                      {item.tags.slice(0, 3).map((tag) => {
+                        const active = selectedTag === tag;
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => onTagChange(active ? '' : tag)}
+                            className={`transition-colors ${
+                              active
+                                ? 'font-medium text-[#016a71]'
+                                : 'text-[#92918b] hover:text-[#27251e]'
+                            }`}
+                          >
+                            #{tag}
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    {contentChars > (item.summary?.length ?? 0) ? (
+                    {canExpand ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          const nextExpanded = !isExpanded;
-                          setExpandedMaterialId(nextExpanded ? item.id : null);
-                          if (nextExpanded && !item.content && onExpandMaterial) {
-                            onExpandMaterial(item);
-                          }
-                        }}
-                        className="text-[12px] font-medium text-[#27251e] hover:text-[#016a71]"
+                        onClick={toggleMaterialExpand}
+                        className="text-[12px] font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
                       >
-                        {isExpanded ? '收起正文摘录' : '展开原文摘录'}
+                        {isExpanded ? '收起正文' : '展开正文'}
                       </button>
                     ) : null}
                   </div>

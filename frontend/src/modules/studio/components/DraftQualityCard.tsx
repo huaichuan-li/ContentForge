@@ -1,10 +1,4 @@
 import { useState } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  ClipboardCheck,
-  Wand2,
-} from 'lucide-react';
 import type {
   DraftEditorialPlan,
   DraftQualityReport,
@@ -64,6 +58,7 @@ export function DraftQualityCard({
   isRegenerating,
   onQuickPolish,
 }: DraftQualityCardProps) {
+  const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [selectedDimKey, setSelectedDimKey] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState<boolean>(false);
 
@@ -88,21 +83,25 @@ export function DraftQualityCard({
       aria-label="成稿质检"
       className="space-y-3 rounded-[12px] border border-[#e5e3de] bg-[#fdfbfa] p-3.5"
     >
-      {/* Header & Inline Stats */}
+      {/* Header & Compact Summary */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <ClipboardCheck
-              className="h-3.5 w-3.5 text-[#72706b]"
-              aria-hidden="true"
-            />
+          <div className="flex items-center gap-2">
             <h3 className="text-[13px] font-medium text-[#27251e]">成稿质检</h3>
+            <span
+              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums ${getGradeBadgeClasses(qualityReport.grade)}`}
+            >
+              {qualityReport.overall_score} 分 · {qualityReport.grade}
+            </span>
           </div>
-          <span
-            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums ${getGradeBadgeClasses(qualityReport.grade)}`}
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((prev) => !prev)}
+            className="text-[11px] font-normal text-[#72706b] transition-colors hover:text-[#27251e]"
           >
-            {qualityReport.overall_score} 分 · {qualityReport.grade}
-          </span>
+            {detailsOpen ? '收起' : '详情与精修'}
+          </button>
         </div>
 
         <p className="text-[11px] font-normal tabular-nums text-[#92918b]">
@@ -120,165 +119,165 @@ export function DraftQualityCard({
             {qualityReport.summary}
           </p>
         )}
+
+        {qualityReport.cliche_hits.length > 0 && (
+          <div className="rounded-[8px] border border-[#e2d4b7] bg-[#f7f2e7]/80 px-2.5 py-1.5 text-[11px] font-normal leading-[1.5] text-[#8a5a18]">
+            疑似 AI 腔：{qualityReport.cliche_hits.join('、')}
+          </div>
+        )}
       </div>
 
-      {/* 6-Dimension Compact Grid */}
-      {qualityReport.dimensions.length > 0 && (
-        <div className="space-y-2 border-t border-[#e5e3de] pt-2.5">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-            {qualityReport.dimensions.map((dim) => {
-              const clamped = Math.max(0, Math.min(100, Math.round(dim.score)));
-              const isSelected = selectedDimKey === dim.key;
-              return (
-                <button
-                  key={dim.key}
-                  type="button"
-                  title={dim.note}
-                  aria-pressed={isSelected}
-                  onClick={() =>
-                    setSelectedDimKey((prev) =>
-                      prev === dim.key ? null : dim.key,
-                    )
-                  }
-                  className={`group space-y-1 rounded-[8px] px-1.5 py-1 text-left transition-colors ${
-                    isSelected
-                      ? 'bg-[#f4f1ea]'
-                      : 'hover:bg-[#f4f1ea]/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1 text-[11px] leading-[1.4]">
-                    <span className="truncate font-normal text-[#72706b] group-hover:text-[#27251e]">
-                      {dim.label}
-                    </span>
-                    <span className="shrink-0 font-medium tabular-nums text-[#27251e]">
-                      {clamped}
-                    </span>
-                  </div>
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-[#e5e3de]">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${getBarFillClasses(clamped)}`}
-                      style={{ width: `${clamped}%` }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedDimension?.note && (
-            <p className="rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea]/80 px-2.5 py-1.5 text-[11px] font-normal leading-[1.5] text-[#72706b]">
-              <span className="font-medium text-[#27251e]">
-                {selectedDimension.label}：
-              </span>
-              {selectedDimension.note}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Cliché Hits Chip Strip */}
-      {qualityReport.cliche_hits.length > 0 && (
-        <div className="rounded-[8px] border border-[#e2d4b7] bg-[#f7f2e7]/80 px-2.5 py-1.5 text-[11px] font-normal leading-[1.5] text-[#8a5a18]">
-          疑似 AI 腔：{qualityReport.cliche_hits.join('、')}
-        </div>
-      )}
-
-      {/* Actionable Suggestions (up to 3) */}
-      {qualityReport.suggestions.length > 0 && (
-        <div className="space-y-1 border-t border-[#e5e3de] pt-2.5">
-          <div className="text-[11px] font-normal text-[#92918b]">精修建议</div>
-          <ul className="list-disc space-y-1 pl-4 text-[11px] font-normal leading-[1.5] text-[#72706b]">
-            {qualityReport.suggestions.slice(0, 3).map((tip, idx) => (
-              <li key={idx}>{tip}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* Collapsible Editorial Plan */}
-      {hasEditorialPlan && editorialPlan && (
-        <div className="border-t border-[#e5e3de] pt-2.5">
-          <button
-            type="button"
-            aria-expanded={planOpen}
-            onClick={() => setPlanOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1 py-0.5 text-left text-[12px] font-medium text-[#27251e] transition-colors hover:bg-[#f2efe9]"
-          >
-            <span>AI 写作策略</span>
-            {planOpen ? (
-              <ChevronDown className="h-3.5 w-3.5 text-[#72706b]" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 text-[#72706b]" />
-            )}
-          </button>
-
-          {planOpen && (
-            <div className="mt-2 space-y-2 rounded-[10px] border border-[#e5e3de] bg-[#faf8f5] p-2.5 text-[11px] font-normal leading-[1.55] text-[#72706b]">
-              {editorialPlan.core_thesis?.trim() && (
-                <div>
-                  <span className="font-medium text-[#27251e]">核心论点：</span>
-                  {editorialPlan.core_thesis}
-                </div>
-              )}
-              {editorialPlan.reader_takeaway?.trim() && (
-                <div>
-                  <span className="font-medium text-[#27251e]">读者带走：</span>
-                  {editorialPlan.reader_takeaway}
-                </div>
-              )}
-              {editorialPlan.evidence_allocation?.length > 0 && (
-                <div className="space-y-1 border-t border-[#e5e3de] pt-1.5">
-                  <div className="text-[11px] text-[#92918b]">证据分布</div>
-                  <ul className="space-y-1">
-                    {editorialPlan.evidence_allocation.slice(0, 4).map((item, idx) => (
-                      <li key={idx} className="leading-[1.45]">
-                        <span className="font-medium text-[#27251e]">
-                          {item.section}
+      {detailsOpen && (
+        <>
+          {/* 6-Dimension Compact Grid */}
+          {qualityReport.dimensions.length > 0 && (
+            <div className="space-y-2 border-t border-[#e5e3de] pt-2.5">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                {qualityReport.dimensions.map((dim) => {
+                  const clamped = Math.max(0, Math.min(100, Math.round(dim.score)));
+                  const isSelected = selectedDimKey === dim.key;
+                  return (
+                    <button
+                      key={dim.key}
+                      type="button"
+                      title={dim.note}
+                      aria-pressed={isSelected}
+                      onClick={() =>
+                        setSelectedDimKey((prev) =>
+                          prev === dim.key ? null : dim.key,
+                        )
+                      }
+                      className={`group space-y-1 rounded-[8px] px-1.5 py-1 text-left transition-colors ${
+                        isSelected
+                          ? 'bg-[#f4f1ea]'
+                          : 'hover:bg-[#f4f1ea]/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] leading-[1.4]">
+                        <span className="truncate font-normal text-[#72706b] group-hover:text-[#27251e]">
+                          {dim.label}
                         </span>
-                        {item.refs.length > 0 && (
-                          <span className="ml-1 font-mono text-[10px] text-[#016a71]">
-                            {item.refs.map((r) => `[${r}]`).join('')}
-                          </span>
-                        )}
-                        {item.key_fact ? `：${item.key_fact}` : ''}
-                      </li>
-                    ))}
-                  </ul>
+                        <span className="shrink-0 font-medium tabular-nums text-[#27251e]">
+                          {clamped}
+                        </span>
+                      </div>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-[#e5e3de]">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${getBarFillClasses(clamped)}`}
+                          style={{ width: `${clamped}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedDimension?.note && (
+                <p className="rounded-[8px] border border-[#e5e3de] bg-[#f4f1ea]/80 px-2.5 py-1.5 text-[11px] font-normal leading-[1.5] text-[#72706b]">
+                  <span className="font-medium text-[#27251e]">
+                    {selectedDimension.label}：
+                  </span>
+                  {selectedDimension.note}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Actionable Suggestions (up to 3) */}
+          {qualityReport.suggestions.length > 0 && (
+            <div className="space-y-1 border-t border-[#e5e3de] pt-2.5">
+              <div className="text-[11px] font-normal text-[#92918b]">精修建议</div>
+              <ul className="list-disc space-y-1 pl-4 text-[11px] font-normal leading-[1.5] text-[#72706b]">
+                {qualityReport.suggestions.slice(0, 3).map((tip, idx) => (
+                  <li key={idx}>{tip}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Collapsible Editorial Plan */}
+          {hasEditorialPlan && editorialPlan && (
+            <div className="border-t border-[#e5e3de] pt-2.5">
+              <button
+                type="button"
+                aria-expanded={planOpen}
+                onClick={() => setPlanOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1 py-0.5 text-left text-[12px] font-medium text-[#27251e] transition-colors hover:bg-[#f2efe9]"
+              >
+                <span>AI 写作策略</span>
+                <span className="text-[11px] font-normal text-[#72706b]">
+                  {planOpen ? '收起' : '展开'}
+                </span>
+              </button>
+
+              {planOpen && (
+                <div className="mt-2 space-y-2 rounded-[10px] border border-[#e5e3de] bg-[#faf8f5] p-2.5 text-[11px] font-normal leading-[1.55] text-[#72706b]">
+                  {editorialPlan.core_thesis?.trim() && (
+                    <div>
+                      <span className="font-medium text-[#27251e]">核心论点：</span>
+                      {editorialPlan.core_thesis}
+                    </div>
+                  )}
+                  {editorialPlan.reader_takeaway?.trim() && (
+                    <div>
+                      <span className="font-medium text-[#27251e]">读者带走：</span>
+                      {editorialPlan.reader_takeaway}
+                    </div>
+                  )}
+                  {editorialPlan.evidence_allocation?.length > 0 && (
+                    <div className="space-y-1 border-t border-[#e5e3de] pt-1.5">
+                      <div className="text-[11px] text-[#92918b]">证据分布</div>
+                      <ul className="space-y-1">
+                        {editorialPlan.evidence_allocation.slice(0, 4).map((item, idx) => (
+                          <li key={idx} className="leading-[1.45]">
+                            <span className="font-medium text-[#27251e]">
+                              {item.section}
+                            </span>
+                            {item.refs.length > 0 && (
+                              <span className="ml-1 font-mono text-[10px] text-[#016a71]">
+                                {item.refs.map((r) => `[${r}]`).join('')}
+                              </span>
+                            )}
+                            {item.key_fact ? `：${item.key_fact}` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
-        </div>
-      )}
 
-      {/* 4 One-Click Quick Polish Buttons */}
-      <div className="space-y-2 border-t border-[#e5e3de] pt-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 text-[11px] font-normal text-[#92918b]">
-            <Wand2 className="h-3 w-3" aria-hidden="true" />
-            一键精修
-          </span>
-          {isRegenerating && (
-            <span className="text-[11px] font-normal text-[#016a71]">
-              正在精修…
-            </span>
-          )}
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {QUICK_POLISH_ACTIONS.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              disabled={polishDisabled}
-              title={action.instruction}
-              onClick={() => onQuickPolish(action.instruction)}
-              className="rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-1.5 text-center text-[12px] font-normal text-[#27251e] transition-colors hover:border-[#016a71]/60 hover:bg-[#edf5f5]/70 hover:text-[#016a71] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      </div>
+          {/* 4 One-Click Quick Polish Buttons */}
+          <div className="space-y-2 border-t border-[#e5e3de] pt-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-normal text-[#92918b]">
+                一键精修
+              </span>
+              {isRegenerating && (
+                <span className="text-[11px] font-normal text-[#016a71]">
+                  正在精修…
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {QUICK_POLISH_ACTIONS.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  disabled={polishDisabled}
+                  title={action.instruction}
+                  onClick={() => onQuickPolish(action.instruction)}
+                  className="rounded-[8px] border border-[#d1d1cd] bg-[#faf8f5] px-2.5 py-1.5 text-center text-[12px] font-normal text-[#27251e] transition-colors hover:border-[#016a71]/60 hover:bg-[#edf5f5]/70 hover:text-[#016a71] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }

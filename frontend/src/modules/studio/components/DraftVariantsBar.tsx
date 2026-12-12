@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Columns3, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { Button } from '@/shared/components/ui';
 import type { DraftVariant } from '@/shared/types';
 
@@ -8,6 +8,7 @@ interface DraftVariantsBarProps {
   selectedVariantId: string | null;
   switchingVariant: boolean;
   disabled: boolean;
+  inline?: boolean;
   onSelectVariant: (variantId: string) => Promise<boolean>;
 }
 
@@ -31,6 +32,7 @@ export function DraftVariantsBar({
   selectedVariantId,
   switchingVariant,
   disabled,
+  inline = false,
   onSelectVariant,
 }: DraftVariantsBarProps) {
   const [comparisonOpen, setComparisonOpen] = useState(false);
@@ -45,8 +47,14 @@ export function DraftVariantsBar({
   }, [comparisonOpen]);
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[#e5e3de] bg-[#faf8f5] px-4 py-2 sm:px-6">
-      <div aria-label="初稿方案" role="group" className="flex flex-wrap items-center gap-1.5">
+    <div
+      className={
+        inline
+          ? 'flex flex-wrap items-center gap-2'
+          : 'flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[#e5e3de] bg-[#faf8f5] px-4 py-2 sm:px-6'
+      }
+    >
+      <div aria-label="初稿方案" role="group" className="flex flex-wrap items-center gap-1">
         {variants.map((variant) => {
           const active = variant.id === selectedVariantId;
           return (
@@ -57,10 +65,10 @@ export function DraftVariantsBar({
               aria-pressed={active}
               disabled={disabled}
               onClick={() => void onSelectVariant(variant.id)}
-              className={`rounded-full border px-2.5 py-1 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 disabled:opacity-60 ${
+              className={`rounded-full border px-2.5 py-0.5 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#016a71]/35 disabled:opacity-60 ${
                 active
                   ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                  : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#27251e] hover:bg-[#f2efe9]'
+                  : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b] hover:bg-[#f2efe9] hover:text-[#27251e]'
               }`}
             >
               {variant.label.split('·')[0].trim()}
@@ -68,22 +76,25 @@ export function DraftVariantsBar({
           );
         })}
       </div>
-      <p className="order-last basis-full truncate text-[12px] text-[#72706b] sm:order-none sm:min-w-0 sm:flex-1 sm:basis-0">
-        {switchingVariant ? '正在切换方案…' : activeVariant?.angle_summary}
-      </p>
+      {!inline ? (
+        <p className="order-last basis-full truncate text-[12px] text-[#72706b] sm:order-none sm:min-w-0 sm:flex-1 sm:basis-0">
+          {switchingVariant ? '正在切换方案…' : activeVariant?.angle_summary}
+        </p>
+      ) : switchingVariant ? (
+        <span className="text-[11px] text-[#92918b]">切换中…</span>
+      ) : null}
       {variants.length > 1 && (
-        <Button
-          variant="outline"
-          size="xs"
-          icon={<Columns3 className="h-3.5 w-3.5" />}
+        <button
+          type="button"
           disabled={switchingVariant}
           onClick={() => {
             setSwitchFailed(false);
             setComparisonOpen(true);
           }}
+          className="text-[12px] font-normal text-[#72706b] underline decoration-[#d1d1cd] underline-offset-4 transition-colors hover:text-[#27251e] disabled:opacity-50"
         >
-          对比 {variants.length} 套方案
-        </Button>
+          对比方案
+        </button>
       )}
 
       <dialog

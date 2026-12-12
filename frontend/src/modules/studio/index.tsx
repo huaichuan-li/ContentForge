@@ -4,27 +4,17 @@ import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import { emitWeeklyTargetUpdated, fetchWeeklyTarget } from '@/shared/weeklyTarget';
 import {
   ArrowLeft,
-  Check,
-  ClipboardCopy,
-  Download,
-  ExternalLink,
-  FileSearch,
-  ImagePlus,
   Loader2,
-  Maximize2,
-  MessageSquareText,
-  Minimize2,
   PanelLeft,
   PanelRight,
-  Save,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
+  ActionMenu,
   Button,
   NoticeBanner,
-  PillChip,
   SectionLabel,
+  UnderlineTabs,
 } from '@/shared/components/ui';
 import {
   ARTICLE_STATUS_LABELS,
@@ -471,7 +461,6 @@ export function StudioPage() {
   }, [availableMaterials, selectedMaterialIds]);
 
   const charCount = draftMarkdown.replace(/\s+/g, '').length;
-  const estReadMinutes = Math.max(1, Math.round(charCount / 400));
 
   const setFocusMode = (nextFocus: boolean) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -1104,17 +1093,17 @@ export function StudioPage() {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[#faf8f5]">
       {/* Slim Top Command Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#d1d1cd] bg-[#f4f1ea]/85 px-4 py-2.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#d1d1cd] bg-[#f4f1ea]/85 px-4 py-2">
         {/* Left: Back Navigation + Context Title & Status */}
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {focusMode ? (
             <Button
-              variant="outline"
+              variant="ghost"
               size="xs"
               icon={<ArrowLeft className="h-3.5 w-3.5" />}
               onClick={() => setFocusMode(false)}
             >
-              返回三栏工作台
+              返回三栏
             </Button>
           ) : (
             <Button
@@ -1123,21 +1112,24 @@ export function StudioPage() {
               icon={<ArrowLeft className="h-3.5 w-3.5" />}
               onClick={() => navigate('/topics')}
             >
-              今日选题
+              选题
             </Button>
           )}
 
           <div className="hidden h-4 w-px bg-[#d1d1cd] sm:block" />
 
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="max-w-[200px] truncate text-[14px] font-medium text-[#27251e] sm:max-w-[280px]">
+            <h1 className="max-w-[200px] truncate text-[14px] font-medium text-[#27251e] sm:max-w-[300px]">
               {draftTitle || topic?.title || '写作工作台'}
             </h1>
 
             {article && (
               <>
-                <span className="hidden rounded-full border border-[#d1d1cd] bg-[#fdfbfa] px-2 py-0.5 text-[11px] font-normal text-[#72706b] tabular-nums sm:inline-flex">
-                  v{article.generation_count} · {charCount.toLocaleString('zh-CN')} 字 · 约 {estReadMinutes} 分钟
+                <span className="hidden text-[11px] font-normal text-[#92918b] tabular-nums sm:inline">
+                  {charCount.toLocaleString('zh-CN')} 字 ·{' '}
+                  <span className={hasUnsavedChanges ? 'text-[#016a71]' : undefined}>
+                    {hasUnsavedChanges ? '未保存' : '已保存'}
+                  </span>
                 </span>
 
                 <select
@@ -1145,7 +1137,7 @@ export function StudioPage() {
                   disabled={actionsDisabled}
                   onChange={(e) => setDraftStatus(e.target.value as ArticleStatus)}
                   aria-label="稿件状态"
-                  className="rounded-full border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-0.5 text-[11px] font-medium text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
+                  className="rounded-[6px] border border-[#d1d1cd] bg-[#fdfbfa] px-2 py-0.5 text-[11px] font-normal text-[#27251e] transition-colors focus:border-[#016a71]/60 focus:outline-none"
                 >
                   {STATUS_OPTIONS.map((statusKey) => (
                     <option key={statusKey} value={statusKey}>
@@ -1153,142 +1145,98 @@ export function StudioPage() {
                     </option>
                   ))}
                 </select>
-
-                {hasUnsavedChanges ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#27251e]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#016a71]" />
-                    未保存
-                  </span>
-                ) : (
-                  <span className="hidden text-[11px] font-normal text-[#92918b] md:inline">
-                    已保存
-                  </span>
-                )}
-
-                {draftStatus === 'published' && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/articles')}
-                    className="hidden text-[11px] font-normal text-[#27251e] underline decoration-[#d1d1cd] underline-offset-4 hover:text-[#016a71] sm:inline"
-                  >
-                    回填链接 →
-                  </button>
-                )}
               </>
             )}
           </div>
         </div>
 
-        {/* Right: Codex Pane Toggles + Dedicated Page + Save & Export */}
+        {/* Right: Quiet Pane Toggles + Overflow Menu + Save & Copy */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {!focusMode ? (
+          {!focusMode && (
             <>
               <button
                 type="button"
                 onClick={() => setLeftPaneOpen((prev) => !prev)}
                 title={leftPaneOpen ? '收起左侧素材栏' : '展开左侧素材栏'}
-                className={`hidden items-center gap-1 rounded-[6px] border px-2 py-1 text-[12px] font-normal transition-colors lg:inline-flex ${
+                aria-label={leftPaneOpen ? '收起左侧素材栏' : '展开左侧素材栏'}
+                aria-pressed={leftPaneOpen}
+                className={`hidden h-7 w-7 items-center justify-center rounded-[6px] transition-colors lg:inline-flex ${
                   leftPaneOpen
-                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                    : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b] hover:text-[#27251e]'
+                    ? 'bg-[#ece8df] text-[#27251e]'
+                    : 'text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]'
                 }`}
               >
-                <PanelLeft className="h-3.5 w-3.5" />
-                素材
+                <PanelLeft className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setRightPaneOpen((prev) => !prev)}
                 title={rightPaneOpen ? '收起右侧助手栏' : '展开右侧助手栏'}
-                className={`hidden items-center gap-1 rounded-[6px] border px-2 py-1 text-[12px] font-normal transition-colors lg:inline-flex ${
+                aria-label={rightPaneOpen ? '收起右侧助手栏' : '展开右侧助手栏'}
+                aria-pressed={rightPaneOpen}
+                className={`hidden h-7 w-7 items-center justify-center rounded-[6px] transition-colors lg:inline-flex ${
                   rightPaneOpen
-                    ? 'border-[#016a71] bg-[#016a71] text-[#faf8f5]'
-                    : 'border-[#d1d1cd] bg-[#fdfbfa] text-[#72706b] hover:text-[#27251e]'
+                    ? 'bg-[#ece8df] text-[#27251e]'
+                    : 'text-[#72706b] hover:bg-[#ece8df] hover:text-[#27251e]'
                 }`}
               >
-                <PanelRight className="h-3.5 w-3.5" />
-                助手
+                <PanelRight className="h-4 w-4" />
               </button>
             </>
-          ) : (
-            <Button
-              variant="outline"
-              size="xs"
-              icon={<FileSearch className="h-3.5 w-3.5" />}
-              onClick={() => {
-                setFocusImageDrawerOpen(false);
-                setFocusAnnotationsDrawerOpen(false);
-                setFocusSourceDrawerOpen(true);
-              }}
-            >
-              查看素材溯源
-            </Button>
           )}
 
-          {article && (
-            <Button
-              variant="outline"
-              size="xs"
-              icon={<MessageSquareText className="h-3.5 w-3.5" />}
-              onClick={handleOpenAnnotationsPanel}
-            >
-              标注修改 ({openAnnotationCount})
-            </Button>
-          )}
-
-          <Button
-            variant="outline"
+          <ActionMenu
             size="xs"
-            icon={<ImagePlus className="h-3.5 w-3.5" />}
-            onClick={handleOpenImagesPanel}
-          >
-            AI 配图{articleImages.length > 0 ? ` (${articleImages.length})` : ''}
-          </Button>
-
-          <Button
-            variant="outline"
-            size="xs"
-            icon={
-              focusMode ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
-              )
-            }
-            onClick={() => setFocusMode(!focusMode)}
-          >
-            {focusMode ? '退出专注' : '独立展开'}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="xs"
-            icon={<ExternalLink className="h-3.5 w-3.5" />}
-            disabled={actionsDisabled}
-            onClick={() => void handleOpenDedicatedPage()}
-            title="在新浏览器标签页中打开全屏长文编辑页"
-          >
-            新页编辑
-          </Button>
+            ariaLabel="工作台更多操作"
+            items={[
+              {
+                label: '查看素材溯源',
+                hidden: !focusMode,
+                onClick: () => {
+                  setFocusImageDrawerOpen(false);
+                  setFocusAnnotationsDrawerOpen(false);
+                  setFocusSourceDrawerOpen(true);
+                },
+              },
+              {
+                label: `标注修改 (${openAnnotationCount})`,
+                hidden: !focusMode || !article,
+                onClick: handleOpenAnnotationsPanel,
+              },
+              {
+                label: articleImages.length > 0 ? `AI 配图 (${articleImages.length})` : 'AI 配图',
+                hidden: !focusMode,
+                onClick: handleOpenImagesPanel,
+              },
+              {
+                label: focusMode ? '退出专注模式' : '专注模式',
+                onClick: () => setFocusMode(!focusMode),
+              },
+              {
+                label: '新标签页编辑',
+                disabled: actionsDisabled,
+                onClick: () => void handleOpenDedicatedPage(),
+              },
+              {
+                label: '导出 Markdown',
+                hidden: !article,
+                onClick: handleDownloadMarkdown,
+              },
+              {
+                label: '回填发布链接',
+                hidden: !article || draftStatus !== 'published',
+                onClick: () => navigate('/articles'),
+              },
+            ]}
+          />
 
           {article && (
             <>
-              <div className="hidden h-4 w-px bg-[#d1d1cd] sm:block" />
-              <Button
-                variant="outline"
-                size="xs"
-                icon={<Download className="h-3.5 w-3.5" />}
-                onClick={handleDownloadMarkdown}
-                className="hidden sm:inline-flex"
-              >
-                导出 MD
-              </Button>
               <Button
                 variant="outline"
                 size="xs"
                 loading={isSaving}
                 disabled={actionsDisabled}
-                icon={<Save className="h-3.5 w-3.5" />}
                 onClick={() => void handleSave()}
                 title="保存修改（快捷键 Ctrl+S / Cmd+S）"
               >
@@ -1299,13 +1247,6 @@ export function StudioPage() {
                 size="xs"
                 loading={isExportingWechat}
                 disabled={actionsDisabled}
-                icon={
-                  justCopiedWechat ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <ClipboardCopy className="h-3.5 w-3.5" />
-                  )
-                }
                 onClick={() => void handleCopyWechat()}
               >
                 {justCopiedWechat ? '已复制' : '复制到公众号'}
@@ -1336,28 +1277,17 @@ export function StudioPage() {
 
       {/* Mobile Pane Switcher (when not in Focus Mode) */}
       {!focusMode && !loading && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-[#e5e3de] bg-[#f4f1ea]/50 px-4 py-2 lg:hidden">
-          <PillChip
-            active={mobilePane === 'left'}
-            onClick={() => setMobilePane('left')}
-            className="px-2.5 py-1 text-[12px]"
-          >
-            选题与素材 ({selectedMaterialIds.length})
-          </PillChip>
-          <PillChip
-            active={mobilePane === 'center'}
-            onClick={() => setMobilePane('center')}
-            className="px-2.5 py-1 text-[12px]"
-          >
-            正文画布
-          </PillChip>
-          <PillChip
-            active={mobilePane === 'right'}
-            onClick={() => setMobilePane('right')}
-            className="px-2.5 py-1 text-[12px]"
-          >
-            助手与大纲
-          </PillChip>
+        <div className="shrink-0 border-b border-[#e5e3de] bg-[#f4f1ea]/50 px-4 lg:hidden">
+          <UnderlineTabs
+            size="sm"
+            value={mobilePane}
+            onChange={(next) => setMobilePane(next as 'left' | 'center' | 'right')}
+            items={[
+              { value: 'left', label: '素材', count: selectedMaterialIds.length },
+              { value: 'center', label: '正文' },
+              { value: 'right', label: '助手' },
+            ]}
+          />
         </div>
       )}
 
@@ -1379,22 +1309,16 @@ export function StudioPage() {
               ].join(' ')}
             >
               {/* Left Sub-Tabs */}
-              <div className="flex shrink-0 items-center gap-1.5 border-b border-[#e5e3de] px-3.5 py-2.5">
-                <PillChip
-                  active={leftTab === 'sources'}
-                  onClick={() => setLeftTab('sources')}
-                  count={availableMaterials.length}
-                  className="px-2.5 py-1 text-[12px]"
-                >
-                  参考素材
-                </PillChip>
-                <PillChip
-                  active={leftTab === 'setup'}
-                  onClick={() => setLeftTab('setup')}
-                  className="px-2.5 py-1 text-[12px]"
-                >
-                  选题与起草
-                </PillChip>
+              <div className="shrink-0 border-b border-[#e5e3de] px-3.5">
+                <UnderlineTabs
+                  size="sm"
+                  value={leftTab}
+                  onChange={(next) => setLeftTab(next as 'sources' | 'setup')}
+                  items={[
+                    { value: 'sources', label: '参考素材', count: availableMaterials.length },
+                    { value: 'setup', label: '选题与起草' },
+                  ]}
+                />
               </div>
 
               {leftTab === 'sources' ? (
@@ -1499,45 +1423,53 @@ export function StudioPage() {
                     />
                   </div>
 
-                  <div className="space-y-2.5 border-t border-[#e5e3de] pt-3">
-                    <div className="space-y-1.5">
-                      <SectionLabel>篇幅档位</SectionLabel>
-                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="篇幅档位">
+                  <div className="grid grid-cols-2 gap-2 border-t border-[#e5e3de] pt-3">
+                    <div className="space-y-1">
+                      <SectionLabel>
+                        <label htmlFor="studio-length-select">篇幅</label>
+                      </SectionLabel>
+                      <select
+                        id="studio-length-select"
+                        value={lengthPreset}
+                        disabled={actionsDisabled}
+                        onChange={(e) =>
+                          setLengthPreset(e.target.value as WritingLengthPreset)
+                        }
+                        className="w-full rounded-[10px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] font-normal text-[#27251e] focus:border-[#016a71]/60 focus:outline-none"
+                      >
                         {LENGTH_PRESET_OPTIONS.map((option) => (
-                          <PillChip
-                            key={option.value}
-                            active={lengthPreset === option.value}
-                            disabled={actionsDisabled}
-                            onClick={() => setLengthPreset(option.value)}
-                            className="px-2.5 py-1 text-[12px]"
-                          >
+                          <option key={option.value} value={option.value}>
                             {option.label}
-                          </PillChip>
+                          </option>
                         ))}
-                      </div>
+                      </select>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <SectionLabel>表达风格</SectionLabel>
-                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="表达风格">
+                    <div className="space-y-1">
+                      <SectionLabel>
+                        <label htmlFor="studio-style-select">风格</label>
+                      </SectionLabel>
+                      <select
+                        id="studio-style-select"
+                        value={stylePreset}
+                        disabled={actionsDisabled}
+                        onChange={(e) =>
+                          setStylePreset(e.target.value as WritingStylePreset)
+                        }
+                        className="w-full rounded-[10px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] font-normal text-[#27251e] focus:border-[#016a71]/60 focus:outline-none"
+                      >
                         {STYLE_PRESET_OPTIONS.map((option) => (
-                          <PillChip
-                            key={option.value}
-                            active={stylePreset === option.value}
-                            disabled={actionsDisabled}
-                            onClick={() => setStylePreset(option.value)}
-                            className="px-2.5 py-1 text-[12px]"
-                          >
+                          <option key={option.value} value={option.value}>
                             {option.label}
-                          </PillChip>
+                          </option>
                         ))}
-                      </div>
+                      </select>
                     </div>
                   </div>
 
                   <div className="space-y-2 border-t border-[#e5e3de] pt-3">
                     <div className="flex items-center justify-between text-[12px] font-normal text-[#72706b]">
-                      <span>已勾选参考素材</span>
+                      <span>已选素材</span>
                       <span className="font-medium tabular-nums text-[#27251e]">
                         {selectedMaterialIds.length} / {availableMaterials.length} 条
                       </span>
@@ -1547,15 +1479,11 @@ export function StudioPage() {
                       size="md"
                       loading={isGenerating}
                       disabled={actionsDisabled}
-                      icon={<Sparkles className="h-4 w-4" />}
                       onClick={() => void handleGenerateDraft()}
                       className="w-full"
                     >
                       {article ? '按当前选择重生成 3 套方案' : '生成 3 套初稿方案'}
                     </Button>
-                    <p className="text-center text-[11px] font-normal text-[#92918b]">
-                      模板负责结构 · 素材负责事实
-                    </p>
                   </div>
                 </div>
               )}
@@ -1599,7 +1527,6 @@ export function StudioPage() {
               onCursorChange={setEditorCursorPos}
               onCitationClick={handleCitationClick}
               onGenerateFirstDraft={() => void handleGenerateDraft()}
-              onToggleFocusMode={() => setFocusMode(!focusMode)}
             />
           </section>
 

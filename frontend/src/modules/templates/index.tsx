@@ -2,26 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { getCached, invalidateCache, setCached } from '@/shared/cache';
 import {
-  AlertCircle,
-  BookOpen,
-  FlaskConical,
-  Layers,
-  Pencil,
-  Plus,
-  Power,
-  Sparkles,
-  Wand2,
-  X,
-} from 'lucide-react';
-import {
+  ActionMenu,
   Badge,
   Button,
   Card,
   EmptyState,
   NoticeBanner,
   PageHeader,
-  PillChip,
-  SectionLabel,
+  UnderlineTabs,
 } from '@/shared/components/ui';
 import type {
   Article,
@@ -225,11 +213,6 @@ export function TemplatesPage() {
     return map;
   }, [templates]);
 
-  const activeCount = useMemo(
-    () => templates.filter((tpl) => tpl.status === 'active').length,
-    [templates],
-  );
-
   const filteredTemplates = useMemo(() => {
     return templates.filter((tpl) => {
       if (categoryFilter !== 'all' && tpl.category !== categoryFilter) return false;
@@ -384,30 +367,23 @@ export function TemplatesPage() {
       <PageHeader
         title="写作模板"
         description="沉淀你的爆款结构与表达风格，支持从标杆好文中提炼复用骨架"
-        badge={
-          <Badge variant="teal">
-            {activeCount} 个启用中 · 共 {templates.length} 套
-          </Badge>
-        }
         actions={
           <>
             <Button
               variant="outline"
-              icon={<Plus className="h-4 w-4" />}
               onClick={handleOpenManualCreate}
             >
-              手动新建模板
+              新建模板
             </Button>
             <Button
               variant="primary"
-              icon={<Wand2 className="h-4 w-4" />}
               onClick={() => {
                 setPrefillArticle(null);
                 setExtractModalOpen(true);
                 void ensureTopicsLoaded();
               }}
             >
-              从爆款图文提炼
+              从爆款提炼
             </Button>
           </>
         }
@@ -415,7 +391,7 @@ export function TemplatesPage() {
 
       {isMockMode ? (
         <p className="text-[12px] text-[#92918b]">
-          当前正在使用内置示例模板预览，支持完整体验「从爆款图文提炼」4 步引导流与试写验证。
+          当前正在使用内置示例模板预览，支持完整体验「从爆款提炼」与试写验证。
         </p>
       ) : null}
 
@@ -431,11 +407,10 @@ export function TemplatesPage() {
                 <Button
                   size="xs"
                   variant="danger"
-                  icon={<Power className="h-3.5 w-3.5" />}
                   loading={togglingTemplateId === focusedTemplate.id}
                   onClick={() => void handleToggleStatus(focusedTemplate, 'disabled')}
                 >
-                  立即停用该模板
+                  立即停用
                 </Button>
               ) : (
                 <Badge variant="slate">已停用</Badge>
@@ -446,7 +421,7 @@ export function TemplatesPage() {
             </div>
           }
         >
-          已自动定位该模板卡片。若周度复盘表现偏弱，可直接点击右侧「立即停用该模板」，或进入编辑调优结构。
+          已自动定位该模板卡片。若周度复盘表现偏弱，可直接点击右侧「立即停用」，或进入编辑调优结构。
         </NoticeBanner>
       ) : null}
 
@@ -460,43 +435,35 @@ export function TemplatesPage() {
         </NoticeBanner>
       ) : null}
 
-      {/* 分类 PillChip + 状态 PillChip */}
-      <div className="space-y-3 border-b border-[#e5e3de] pb-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <SectionLabel className="mr-1">骨架分类</SectionLabel>
-          <PillChip
-            active={categoryFilter === 'all'}
-            count={countsByCategory.all}
-            onClick={() => setCategoryFilter('all')}
-            className="px-3 py-1 text-[13px]"
-          >
-            全部骨架
-          </PillChip>
-          {CATEGORY_OPTIONS.map((opt) => (
-            <PillChip
-              key={opt.value}
-              active={categoryFilter === opt.value}
-              count={countsByCategory[opt.value]}
-              onClick={() => setCategoryFilter(opt.value)}
-              className="px-3 py-1 text-[13px]"
-            >
-              {opt.numberedLabel}
-            </PillChip>
-          ))}
-        </div>
+      {/* 单行分类 Tab + 状态下拉 */}
+      <div className="flex flex-col gap-3 border-b border-[#e5e3de] pb-2 sm:flex-row sm:items-end sm:justify-between">
+        <UnderlineTabs
+          size="sm"
+          value={categoryFilter}
+          onChange={(next) => setCategoryFilter(next as TemplateCategory | 'all')}
+          items={[
+            { value: 'all', label: '全部', count: countsByCategory.all },
+            ...CATEGORY_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.numberedLabel,
+              count: countsByCategory[opt.value],
+            })),
+          ]}
+        />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <SectionLabel className="mr-1">模板状态</SectionLabel>
-          {STATUS_FILTER_OPTIONS.map((opt) => (
-            <PillChip
-              key={opt.value}
-              active={statusFilter === opt.value}
-              onClick={() => setStatusFilter(opt.value)}
-              className="px-3 py-1 text-[12px]"
-            >
-              {opt.label}
-            </PillChip>
-          ))}
+        <div className="pb-1">
+          <select
+            aria-label="按模板状态筛选"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as TemplateStatus | 'all')}
+            className="rounded-[8px] border border-[#d1d1cd] bg-[#fdfbfa] px-2.5 py-1.5 text-[12px] text-[#27251e] focus:border-[#016a71] focus:outline-none"
+          >
+            {STATUS_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                状态：{opt.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -507,20 +474,18 @@ export function TemplatesPage() {
         </Card>
       ) : filteredTemplates.length === 0 ? (
         <EmptyState
-          icon={<Layers className="h-5 w-5" />}
           title="当前筛选条件下暂无模板"
-          description="点击「从爆款图文提炼」投喂 1–3 篇同类型标杆爆文，自动抽离结构骨架并完成本 IP 骨皮分离。"
+          description="点击「从爆款提炼」投喂 1–3 篇标杆爆文，自动抽离结构骨架并完成风格迁移。"
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
                 variant="primary"
-                icon={<Wand2 className="h-4 w-4" />}
                 onClick={() => {
                   setPrefillArticle(null);
                   setExtractModalOpen(true);
                 }}
               >
-                从爆款图文提炼
+                从爆款提炼
               </Button>
               <Button
                 variant="outline"
@@ -547,31 +512,27 @@ export function TemplatesPage() {
                 id={`template-card-${tpl.id}`}
                 padding="sm"
                 highlighted={isFocused}
-                className={isDisabled ? 'opacity-70' : undefined}
+                className={isDisabled ? 'opacity-65' : undefined}
               >
                 <div className="flex h-full flex-col justify-between gap-4">
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {/* 顶部定位与状态 */}
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant={tpl.status === 'active' ? 'teal' : 'slate'}>
-                            {tpl.status === 'active'
-                              ? '启用中'
-                              : TEMPLATE_STATUS_LABELS[tpl.status]}
-                          </Badge>
-                          <Badge variant="slate">{getNumberedCategoryLabel(tpl.category)}</Badge>
-                          {tpl.source_article_id ? (
-                            <Badge variant="ink">
-                              <Sparkles className="h-3 w-3" />
-                              自身爆文沉淀
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-[16px] font-medium leading-[1.4] text-[#27251e]">
+                            {tpl.name}
+                          </h3>
+                          {tpl.status !== 'active' ? (
+                            <Badge variant="slate">
+                              {TEMPLATE_STATUS_LABELS[tpl.status]}
                             </Badge>
                           ) : null}
                         </div>
-                        <h3 className="text-[16px] font-medium leading-[1.4] text-[#27251e]">
-                          {tpl.name}
-                        </h3>
-                        <p className="text-[12px] text-[#92918b]">适用 IP：{tpl.target_ip}</p>
+                        <p className="text-[12px] text-[#92918b]">
+                          {getNumberedCategoryLabel(tpl.category)} · 适用 IP：{tpl.target_ip}
+                          {tpl.source_article_id ? ' · 自身爆文沉淀' : ''}
+                        </p>
                       </div>
 
                       {isFocused ? (
@@ -579,142 +540,76 @@ export function TemplatesPage() {
                           type="button"
                           onClick={handleDismissFocus}
                           aria-label="取消高亮聚焦"
-                          className="inline-flex items-center gap-1 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2.5 py-0.5 text-[11px] text-[#27251e] hover:bg-[#e5e3de]"
+                          className="shrink-0 rounded-full border border-[#d1d1cd] bg-[#f4f1ea] px-2.5 py-0.5 text-[11px] text-[#27251e] hover:bg-[#e5e3de]"
                         >
-                          复盘定位
-                          <X className="h-3 w-3" />
+                          复盘定位 ×
                         </button>
                       ) : null}
                     </div>
 
-                    {/* 标题公式预览 */}
-                    <div className="space-y-1.5 rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-3">
-                      <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#27251e]">
-                        <BookOpen className="h-3.5 w-3.5 text-[#72706b]" />
-                        <span>标题公式（{tpl.title_formulas.length} 条）</span>
-                      </div>
-                      <ul className="space-y-1 text-[12px] text-[#72706b]">
-                        {tpl.title_formulas.slice(0, 2).map((formula, idx) => (
-                          <li key={idx} className="truncate" title={formula}>
-                            <span className="mr-1.5 text-[#92918b]">{idx + 1}.</span>
-                            {formula}
-                          </li>
-                        ))}
-                        {tpl.title_formulas.length > 2 ? (
-                          <li className="text-[11px] text-[#92918b]">
-                            + 其余 {tpl.title_formulas.length - 2} 条公式
-                          </li>
-                        ) : null}
-                      </ul>
-                    </div>
-
-                    {/* 开头钩子 + 论点位摘要 */}
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <div className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-2.5">
-                        <div className="text-[11px] text-[#92918b]">开头钩子</div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px]">
-                          <span className="truncate font-medium text-[#27251e]">
-                            {tpl.opening_hook.hook_type}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-[#92918b]">
-                            约 {tpl.opening_hook.suggested_words} 字
-                          </span>
-                        </div>
+                    {/* 精简排版摘要（去掉嵌套线框盒与多余图标） */}
+                    <div className="space-y-1.5 border-t border-[#e5e3de] pt-2.5 text-[12px] leading-[1.5]">
+                      <div className="text-[#27251e]">
+                        <span className="text-[#92918b]">结构：</span>
+                        {tpl.opening_hook.hook_type}（约 {tpl.opening_hook.suggested_words} 字）·{' '}
+                        {tpl.argument_slots.length} 段骨架
                       </div>
 
-                      <div className="rounded-[12px] border border-[#e5e3de] bg-[#faf8f5] p-2.5">
-                        <div className="text-[11px] text-[#92918b]">结构论点位</div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px]">
-                          <span className="shrink-0 font-medium text-[#27251e]">
-                            {tpl.argument_slots.length} 段骨架
-                          </span>
-                          <span className="truncate text-[11px] text-[#72706b]">
-                            {tpl.argument_slots.map((s) => s.slot_name.split('：')[0]).join(' → ')}
-                          </span>
-                        </div>
+                      <div className="truncate text-[#72706b]" title={tpl.title_formulas[0]}>
+                        <span className="text-[#92918b]">例题：</span>
+                        {tpl.title_formulas[0] || '暂无标题公式'}
                       </div>
-                    </div>
 
-                    {/* 风格约束与禁用词 */}
-                    <div className="space-y-2 border-t border-[#e5e3de] pt-2.5">
-                      <p className="text-[12px] leading-[1.5] text-[#72706b] line-clamp-2">
-                        <span className="font-medium text-[#27251e]">语气约束：</span>
+                      <p className="line-clamp-2 text-[#72706b]">
+                        <span className="text-[#92918b]">语气：</span>
                         {tpl.tone_style}
                       </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[#92918b]">
-                          <AlertCircle className="h-3 w-3" />
-                          禁用词：
-                        </span>
-                        {tpl.forbidden_words.length > 0 ? (
-                          <>
-                            {tpl.forbidden_words.slice(0, 5).map((word) => (
-                              <span
-                                key={word}
-                                className="rounded-full border border-[#e5e3de] bg-[#f4f1ea] px-2 py-0.5 text-[11px] text-[#72706b]"
-                              >
-                                {word}
-                              </span>
-                            ))}
-                            {tpl.forbidden_words.length > 5 ? (
-                              <span className="text-[11px] text-[#92918b]">
-                                +{tpl.forbidden_words.length - 5}
-                              </span>
-                            ) : null}
-                          </>
-                        ) : (
-                          <span className="text-[11px] text-[#92918b]">未设置</span>
-                        )}
-                      </div>
                     </div>
                   </div>
 
-                  {/* 底部操作栏 */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e3de] pt-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  {/* 底部操作栏：编辑 + 试写 + 更多操作 */}
+                  <div className="flex items-center justify-between gap-2 border-t border-[#e5e3de] pt-3">
+                    <div className="flex items-center gap-1.5">
                       <Button
                         size="sm"
-                        variant="outline"
-                        icon={<Pencil className="h-3.5 w-3.5" />}
+                        variant="ghost"
                         onClick={() => handleOpenEdit(tpl)}
                       >
-                        编辑 / 详情
+                        编辑
                       </Button>
 
                       <Button
                         size="sm"
                         variant="outline"
-                        icon={<FlaskConical className="h-3.5 w-3.5" />}
                         onClick={() => {
                           setTrialTemplate(tpl);
                           void ensureTopicsLoaded();
                         }}
                       >
-                        试写验证
+                        试写
                       </Button>
                     </div>
 
-                    {tpl.status === 'active' ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        icon={<Power className="h-3.5 w-3.5" />}
-                        loading={isToggling}
-                        onClick={() => void handleToggleStatus(tpl, 'disabled')}
-                      >
-                        停用
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        icon={<Power className="h-3.5 w-3.5" />}
-                        loading={isToggling}
-                        onClick={() => void handleToggleStatus(tpl, 'active')}
-                      >
-                        {tpl.status === 'draft_pending' ? '切换启用' : '重新启用'}
-                      </Button>
-                    )}
+                    <ActionMenu
+                      size="sm"
+                      ariaLabel={`模板 ${tpl.name} 更多操作`}
+                      items={[
+                        {
+                          label:
+                            tpl.status === 'active'
+                              ? '停用模板'
+                              : tpl.status === 'draft_pending'
+                                ? '启用模板'
+                                : '重新启用',
+                          disabled: isToggling,
+                          onClick: () =>
+                            void handleToggleStatus(
+                              tpl,
+                              tpl.status === 'active' ? 'disabled' : 'active',
+                            ),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
               </Card>

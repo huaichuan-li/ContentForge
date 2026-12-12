@@ -13,7 +13,6 @@ import {
   Pencil,
   PenTool,
   Plus,
-  RefreshCw,
   Rss,
   X,
 } from 'lucide-react';
@@ -524,7 +523,7 @@ export function AppShell({ children }: AppShellProps) {
                   {weeklyGoal.published} / {weeklyGoal.target} 篇
                 </span>
                 <Pencil
-                  className="h-3 w-3 text-[#92918b] transition-colors group-hover:text-[#27251e]"
+                  className="h-3 w-3 text-[#92918b] opacity-0 transition-opacity group-hover:opacity-100"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
@@ -549,38 +548,25 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         )}
 
-        <div
-          title={statusTooltip}
-          className="flex items-center justify-between gap-2 px-1.5"
+        <button
+          type="button"
+          onClick={() => void refreshHealth()}
+          disabled={health.checking}
+          title={`${statusTooltip}（点击刷新）`}
+          aria-label={`${statusTooltip}（点击刷新）`}
+          className="flex w-full items-center gap-2 rounded-[8px] px-1.5 py-1 text-left transition-colors hover:bg-[#ece8df] disabled:opacity-60"
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={[
-                'h-1.5 w-1.5 shrink-0 rounded-full',
-                statusDotClass,
-              ].join(' ')}
-              aria-hidden="true"
-            />
-            <span className="truncate text-[12px] leading-[1.43] font-normal text-[#72706b]">
-              {statusLabel}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refreshHealth()}
-            disabled={health.checking}
-            title="刷新服务与模型状态"
-            aria-label="刷新服务与模型状态"
-            className="rounded-[6px] p-1 text-[#92918b] transition-colors hover:bg-[#ece8df] hover:text-[#27251e] disabled:opacity-50"
-          >
-            <RefreshCw
-              className={[
-                'h-3 w-3',
-                health.checking ? 'animate-spin' : '',
-              ].join(' ')}
-            />
-          </button>
-        </div>
+          <span
+            className={[
+              'h-1.5 w-1.5 shrink-0 rounded-full',
+              statusDotClass,
+            ].join(' ')}
+            aria-hidden="true"
+          />
+          <span className="truncate text-[12px] leading-[1.43] font-normal text-[#72706b]">
+            {statusLabel}
+          </span>
+        </button>
       </div>
     </div>
   );
